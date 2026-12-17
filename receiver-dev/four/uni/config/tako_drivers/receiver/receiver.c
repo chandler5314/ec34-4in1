@@ -37,6 +37,10 @@ enum loss_cause { LOSS_NONE, LOSS_REPORT, LOSS_TICK, LOSS_OVERFLOW, LOSS_RADIO }
 static const char *const loss_names[] = {"none", "report", "tick", "overflow", "radio"};
 static atomic_t uni_sessions, uni_losses, uni_recoveries, uni_fast, uni_offline;
 static atomic_t uni_loss_at, uni_loss_cause, uni_loss_rc;
+/* Per boot, completed unexpected outages only. Include intervening search
+ * failures, but exclude the initial connection and intentional mode changes.
+ * Only this worker writes these counters. The running total saturates. */
+static atomic_t uni_short, uni_last_out_ms, uni_max_out_ms, uni_total_out_ms;
 #define FAST_RETRY_INTERVAL_MS 5000U
 #define IDLE_SEND_MS 14U
 BUILD_ASSERT(UNIFYING_DEFAULT_TIMEOUT_KEYBOARD == 20);
@@ -338,10 +342,17 @@ static int run_session(bool *recovering, enum loss_cause *cause) {
     if (atomic_get(&command) || usb_preferred()) return 0;
     rc = release_keys();
     if (rc) return rc;
+    if (atomic_get(&command) || usb_preferred()) return 0;
     atomic_clear(&last_error);
-    atomic_set(&online_since, k_uptime_get_32());
+    uint32_t online_at = k_uptime_get_32();
+    atomic_set(&online_since, online_at);
     uint32_t session = (uint32_t)atomic_inc(&uni_sessions) + 1U;
     if (*recovering) {
+        uint32_t gap = online_at - (uint32_t)atomic_get(&uni_loss_at);
+        uint32_t total = (uint32_t)atomic_get(&uni_total_out_ms);
+        atomic_set(&uni_last_out_ms, gap);
+        if (gap > (uint32_t)atomic_get(&uni_max_out_ms)) atomic_set(&uni_max_out_ms, gap);
+        atomic_set(&uni_total_out_ms, gap > UINT32_MAX - total ? UINT32_MAX : total + gap);
         atomic_inc(&uni_recoveries);
         *recovering = false;
     }
@@ -449,18 +460,20 @@ static void worker(void *a, void *b, void *c) {
         enum loss_cause cause = LOSS_NONE;
         rc = run_session(&recovering, &cause);
         bool was_online = atomic_set(&phase, RETRY) == ONLINE;
+        uint32_t now = k_uptime_get_32();
+        bool short_retry = false;
         reset_link();
         bool healthy = ec34_radio_ok();
         if (!healthy && rc >= 0) rc = -EIO;
         if (was_online && rc && !atomic_get(&command) && !usb_preferred()) {
-            uint32_t now = k_uptime_get_32();
             atomic_set(&uni_loss_at, now);
             atomic_set(&uni_loss_cause, healthy ? cause : LOSS_RADIO);
             atomic_set(&uni_loss_rc, rc);
             atomic_inc(&uni_losses);
             recovering = true;
-            /* Skip one sleep only after losing an established radio link.
-             * A failed search never gets a fast retry, even after cooldown. */
+            /* A confirmed online link gets one immediate retry per five
+             * seconds. Further online TX losses wait one 20 ms slice each.
+             * A failed search or failed initial release still waits 500 ms. */
             if (rc == UNIFYING_TRANSMIT_ERROR &&
                 (!used_fast || now - last_fast >= FAST_RETRY_INTERVAL_MS)) {
                 atomic_set(&last_error, rc);
@@ -469,6 +482,7 @@ static void worker(void *a, void *b, void *c) {
                 used_fast = true;
                 continue;
             }
+            short_retry = rc == UNIFYING_TRANSMIT_ERROR;
         }
         if (rc < 0) { fail_closed(rc); return; }
         if (rc && !atomic_get(&command) && !usb_preferred()) {
@@ -476,8 +490,11 @@ static void worker(void *a, void *b, void *c) {
             /* No pending PTX work during backoff. Drop our HFCLK reference
              * while the receiver is absent. prepare() wakes ESB before reuse. */
             ec34_radio_idle();
-            for (int i = 0; i < 25 && !atomic_get(&command) && !usb_preferred(); i++)
+            int slices = short_retry ? 1 : 25;
+            for (int i = 0; i < slices && !atomic_get(&command) && !usb_preferred(); i++) {
+                if (short_retry) atomic_inc(&uni_short);
                 k_sleep(K_MSEC(20));
+            }
         }
     }
 }
@@ -503,6 +520,9 @@ static int diag_cmd(const struct shell *sh, size_t argc, char **argv) {
     unsigned when = (unsigned)atomic_get(&uni_loss_at);
     int cause = atomic_get(&uni_loss_cause);
     int rc = atomic_get(&uni_loss_rc);
+    shell_print(sh, "EC34D/4 short=%u last_out_ms=%u max_out_ms=%u total_out_ms=%u",
+                (unsigned)atomic_get(&uni_short), (unsigned)atomic_get(&uni_last_out_ms),
+                (unsigned)atomic_get(&uni_max_out_ms), (unsigned)atomic_get(&uni_total_out_ms));
     shell_print(sh, "EC34D/3 keepalives=%u late=%u max_gap_ms=%u failed_gap_ms=%u hf_latched=%u",
                 (unsigned)atomic_get(&uni_keepalives), (unsigned)atomic_get(&uni_late),
                 (unsigned)atomic_get(&uni_max_gap_ms), (unsigned)atomic_get(&uni_failed_gap_ms),

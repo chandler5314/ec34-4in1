@@ -146,10 +146,16 @@ def mock(uc, addr, size, name):
         assert not t["suspended"]
         t["connect"]+=1
         t["connect_backoff"].append(t["backoff"])
+        if t["connect"] > 1:
+            t["ms"] += t.get("search_ms", 0)
         if t["disconnect"] and t["connect"] == 1:
             rc=5
         if t["connect"] in t.get("miss", ()):
             rc=1
+        if t["connect"] in t.get("miss_tx", ()):
+            rc=5
+        if t["connect"] in t.get("miss_release", ()):
+            t["retry"] = 5
     elif name == "unifying_tick":
         if t.get("fail_ticks"):
             t["fail_ticks"] -= 1
@@ -162,6 +168,9 @@ def mock(uc, addr, size, name):
         assert t["reserves"] and get("counter") < get("limit")
         assert get(a+20) == get("counter")
         t["encrypted"].append(get("counter"))
+        if get("phase") == SEARCHING and t.get("park_release") == t["connect"]:
+            put("park_requested", 1)
+            put("command", 3)
         if t["retry"]:
             t["retry"]-=1
             rc=5
@@ -175,6 +184,9 @@ def mock(uc, addr, size, name):
             assert t["suspended"], "HF clock still held during reconnect backoff"
             assert (a,b)==(656,0), "expected 20 ms per sleep at 32768 Hz"
             t["backoff"]+=1
+            if t.get("park_backoff") == t["backoff"]:
+                put("park_requested", 1)
+                put("command", 3)
         t["ms"]+=(a * 1000 + 16384) // 32768
         if get("phase")==UNPAIRED or get("parked"):
             stop()
@@ -339,8 +351,10 @@ for connected in (False,True):
     assert get("last_error")==0 and t["pairs"]==0 and t["reserves"]==[12000]
     before = t["encrypted"].copy()
     assert run("diag_cmd",BIND,1,0)==0
-    assert len(t["shell"])==3 and before==t["encrypted"] and not get("command")
-    (prefix,stats),(first,counts),(second,loss) = t["shell"]
+    assert len(t["shell"])==4 and before==t["encrypted"] and not get("command")
+    (out_fmt,out_stats),(prefix,stats),(first,counts),(second,loss) = t["shell"]
+    assert out_fmt=="EC34D/4 short=%u last_out_ms=%u max_out_ms=%u total_out_ms=%u\n"
+    assert out_stats == [0, 0, 0, 0]
     assert prefix=="EC34D/3 keepalives=%u late=%u max_gap_ms=%u failed_gap_ms=%u hf_latched=%u\n"
     assert stats == [0, 0, 0, 0, 0]
     assert first=="EC34D/1 uptime_ms=%u sessions=%u losses=%u recoveries=%u fast=%u offline=%u\n"
@@ -355,17 +369,47 @@ assert t["connect_backoff"] == [0,0,25,50] and get("parked")
 assert get("uni_sessions")==2 and get("uni_losses")==get("uni_recoveries")==get("uni_fast")==1
 assert get("uni_loss_cause")==2 and get("uni_loss_rc")==5 and get("last_error")==0
 assert t["pairs"]==0 and t["reserves"]==[12000]
+def outages():
+    return [get(k) for k in ("uni_short", "uni_last_out_ms", "uni_max_out_ms", "uni_total_out_ms")]
+assert outages() == [0, 1000, 1000, 1000]
 print("PASS five failed keepalives, one immediate retry then 500 ms sleeps, retained original loss")
 
 for start in (100,0xffffff00):
-    setup(bound=True, ms=start, fail_reports=(0,1000,3500))
+    setup(bound=True, ms=start, fail_reports=(0,1000,3980))
     run("worker",0,0,0)
-    # 1000 ms + 500 ms sleep + 3500 ms reaches the cooldown exactly.
-    assert t["connect_backoff"] == [0,0,25,25] and get("parked")
+    # 1000 ms + 20 ms sleep + 3980 ms reaches the cooldown exactly.
+    assert t["connect_backoff"] == [0,0,1,1] and get("parked")
     assert get("uni_sessions")==4 and get("uni_losses")==get("uni_recoveries")==3
     assert get("uni_fast")==2 and get("uni_loss_at")==((start+5000)&0xffffffff)
+    assert outages() == [1, 0, 20, 20]
     assert t["pairs"]==0 and t["reserves"]==[12000]
 print("PASS 5 s fast-retry rate limit, including 32-bit uptime wrap")
+
+for failure in ("miss_tx", "miss_release"):
+    # First immediate retry, then 20 ms before search #3. That search or
+    # its initial neutral release fails, so #4 must still wait 500 ms.
+    # The second outage spans the low-word uptime wrap. Search time counts.
+    setup(bound=True, ms=0xfffffff0, fail_reports=(0, 0, 0), search_ms=7, **{failure:(3,)})
+    run("worker",0,0,0)
+    assert t["connect_backoff"] == [0,0,1,26,27] and get("parked")
+    assert get("uni_fast")==1 and get("uni_recoveries")==get("uni_losses")==3
+    assert outages() == [2, 27, 534, 568], outages()
+    assert get("reports")==1 and not t["queue"] and t["pairs"]==0
+    assert run("diag_cmd",BIND,1,0)==0 and t["shell"][0][1] == outages()
+print("PASS repeated loss waits 20 ms, pre-online failures wait 500 ms, outage accounting across wrap")
+
+for where in ("park_backoff", "park_release"):
+    args = {"park_backoff":1} if where == "park_backoff" else {"park_release":3}
+    setup(bound=True, fail_reports=(0, 0), search_ms=5, **args)
+    run("worker",0,0,0)
+    assert get("parked") and not t["queue"] and not get("reports")
+    assert get("uni_sessions")==get("uni_losses")==2 and get("uni_recoveries")==1
+    assert outages()==[1, 5, 5, 5]
+setup(bound=True, fail_reports=(0,), search_ms=10)
+put("uni_total_out_ms", 0xfffffffd)
+run("worker",0,0,0)
+assert outages()==[0, 10, 10, 0xffffffff]
+print("PASS intentional switch cancels unfinished outage, completed total saturates")
 
 setup(bound=True,rf_fault=True)
 run("worker",0,0,0)

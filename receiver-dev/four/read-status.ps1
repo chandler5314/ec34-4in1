@@ -80,6 +80,10 @@ function ConvertFrom-Ec34Status {
             $before = $i - $frame.Count
             if ($Mode -eq 'Diagnostics' -and $before -ge 0 -and
                 $lines[$before] -cmatch "^EC34D/3 keepalives=$countPattern late=$countPattern max_gap_ms=$countPattern failed_gap_ms=$countPattern hf_latched=[01]$") {
+                if ($before -ge 1 -and
+                    $lines[$before - 1] -cmatch "^EC34D/4 short=$countPattern last_out_ms=$countPattern max_out_ms=$countPattern total_out_ms=$countPattern$") {
+                    return @($lines[$before - 1], $lines[$before]) + $frame
+                }
                 return @($lines[$before]) + $frame
             }
             if ($Mode -eq 'Diagnostics' -and $before -ge 0 -and

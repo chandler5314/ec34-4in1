@@ -50,6 +50,10 @@ $gap = 'EC34D/3 keepalives=5432 late=0 max_gap_ms=17 failed_gap_ms=14 hf_latched
 Test-Ec34Frame Diagnostics ($gap + $eol + $diagFrame) (@($gap) + $diag)
 Test-Ec34Frame Diagnostics ($gap.Replace('hf_latched=1','hf_latched=2') + $eol + $diagFrame) $diag
 Test-Ec34Frame Diagnostics ($gap + $eol) @()
+$outage='EC34D/4 short=2 last_out_ms=40 max_out_ms=81 total_out_ms=121'
+Test-Ec34Frame Diagnostics ($outage + $eol + $gap + $eol + $diagFrame) (@($outage,$gap) + $diag)
+Test-Ec34Frame Diagnostics ($outage + ' pass' + $eol + $gap + $eol + $diagFrame) (@($gap) + $diag)
+Test-Ec34Frame Diagnostics ($outage + $eol + $diagFrame) $diag
 Test-Ec34Frame Diagnostics ($diagFrame.TrimEnd()) @()
 Test-Ec34Frame Diagnostics ($diagFrame.Replace('cause=tick','cause=invalid')) @()
 Test-Ec34Frame Diagnostics ($diagFrame.Replace('losses=2','losses=-2')) @()

@@ -45,6 +45,8 @@ PASS battery and wired reconnect, HF clock released during backoff, counter disc
 PASS immediate retry after online loss, stale frames rejected, read-only ec34diag output
 PASS five failed keepalives, one immediate retry then 500 ms sleeps, retained original loss
 PASS 5 s fast-retry rate limit, including 32-bit uptime wrap
+PASS repeated loss waits 20 ms, pre-online failures wait 500 ms, outage accounting across wrap
+PASS intentional switch cancels unfinished outage, completed total saturates
 PASS unhealthy radio remains fail-closed, no accelerated retry
 PASS failed counter reservation disables wireless transmission
 All checks use emulated CPU and transport stubs, no receiver is involved.

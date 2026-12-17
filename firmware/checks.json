@@ -1,10 +1,10 @@
 {
   "file": "EC34-4in1.uf2",
-  "sha256": "fab6e1c1bf18aa878de5c77af73c68c264a84930c5e2503e9559e2a18f1e2fd0",
-  "bytes": 1040896,
-  "blocks": 2033,
+  "sha256": "57778d09c5d76823fbb754a605b9a74e86b2527086f6947e11ab7b9f57656da9",
+  "bytes": 1041408,
+  "blocks": 2034,
   "flash_start": "0x26000",
-  "flash_end_exclusive": "0xa5100",
+  "flash_end_exclusive": "0xa5200",
   "family": "0xada52840",
   "mode_journal": "[0xe8000,0xea000)",
   "zmk_storage": "[0xec000,0xf4000)",
@@ -16,8 +16,8 @@
   },
   "unifying": {
     "offset": "0x90000",
-    "size": 86096,
-    "sha256": "3790637510a7dc109bda3f2b7ee1a7325703e254a4f0cde3e67d84dba3d17032",
+    "size": 86336,
+    "sha256": "ba03b01417e7f7ac0c7b5477ce63c68a0e69ea33c7bb46abbb68b73b0da8280a",
     "scanner_sha256": "8894d881c25b0eaa10028283f1aae33587bebe1d1e2b860947b984a2be0f6ee5"
   },
   "boot_selector_simulated": true,
