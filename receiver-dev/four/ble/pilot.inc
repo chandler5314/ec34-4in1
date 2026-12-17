@@ -26,6 +26,9 @@ static const struct bt_conn_auth_cb bolt_auth;
 /* Each connection uses the pairing policy selected when the link was established. */
 static atomic_t connection_slot[CONFIG_BT_MAX_CONN];
 static atomic_t normal_peer;
+static atomic_t profile_err, adv_err;
+/* No addresses, passkey digits or credential material in the diagnostics. */
+static atomic_t mode_reads, mode_err, reject_cause, key_err;
 static atomic_t links, writes, rejects, accepted, completions, failures, sec_err, last_level;
 static atomic_t hint_peer, keypress_enabled, confirming, waiting, submitted, last_drop;
 static struct k_spinlock pin_lock;
@@ -75,7 +78,9 @@ static int pilot_advertise(void) {
     if (active_profile != PILOT_SLOT) {
         return bt_le_adv_start(ZMK_ADV_CONN_NAME, zmk_ble_ad, ARRAY_SIZE(zmk_ble_ad), NULL, 0);
     }
-    return bt_le_adv_start(ZMK_ADV_CONN_NAME, pilot_data, ARRAY_SIZE(pilot_data), NULL, 0);
+    int rc = bt_le_adv_start(ZMK_ADV_CONN_NAME, pilot_data, ARRAY_SIZE(pilot_data), NULL, 0);
+    atomic_set(&adv_err, rc);
+    return rc;
 }
 
 static ssize_t mode_read(struct bt_conn *conn, const struct bt_gatt_attr *attr,
@@ -83,27 +88,34 @@ static ssize_t mode_read(struct bt_conn *conn, const struct bt_gatt_attr *attr,
     if (!pilot_target(conn)) {
         return BT_GATT_ERR(BT_ATT_ERR_READ_NOT_PERMITTED);
     }
+    atomic_inc(&mode_reads);
     uint8_t mode = pilot_match(conn) ? 2 : 0;
     return bt_gatt_attr_read(conn, attr, buf, len, offset, &mode, sizeof(mode));
+}
+
+static ssize_t mode_denied(uint8_t att_error) {
+    atomic_set(&mode_err, att_error);
+    return BT_GATT_ERR(att_error);
 }
 
 static ssize_t mode_write(struct bt_conn *conn, const struct bt_gatt_attr *attr,
                           const void *buf, uint16_t len, uint16_t offset, uint8_t flags) {
     if (!pilot_target(conn) || (flags & BT_GATT_WRITE_FLAG_PREPARE)) {
-        return BT_GATT_ERR(BT_ATT_ERR_WRITE_NOT_PERMITTED);
+        return mode_denied(BT_ATT_ERR_WRITE_NOT_PERMITTED);
     }
     if (offset) {
-        return BT_GATT_ERR(BT_ATT_ERR_INVALID_OFFSET);
+        return mode_denied(BT_ATT_ERR_INVALID_OFFSET);
     }
     if (len != 1) {
-        return BT_GATT_ERR(BT_ATT_ERR_INVALID_ATTRIBUTE_LEN);
+        return mode_denied(BT_ATT_ERR_INVALID_ATTRIBUTE_LEN);
     }
     if (*(const uint8_t *)buf != 2) {
-        return BT_GATT_ERR(BT_ATT_ERR_VALUE_NOT_ALLOWED);
+        return mode_denied(BT_ATT_ERR_VALUE_NOT_ALLOWED);
     }
     if (!atomic_cas(&hint_peer, 0, bt_conn_index(conn) + 1) && !pilot_match(conn)) {
-        return BT_GATT_ERR(BT_ATT_ERR_WRITE_NOT_PERMITTED);
+        return mode_denied(BT_ATT_ERR_WRITE_NOT_PERMITTED);
     }
+    atomic_clear(&mode_err);
     atomic_inc(&writes);
     return len;
 }
@@ -116,6 +128,7 @@ BT_GATT_SERVICE_DEFINE(zz_ec34_mode,
         BT_GATT_CHRC_WRITE | BT_GATT_CHRC_WRITE_WITHOUT_RESP | BT_GATT_CHRC_READ,
         BT_GATT_PERM_WRITE | BT_GATT_PERM_READ, mode_read, mode_write, NULL));
 
+static bool pilot_has_bond(void);
 static int pilot_status(const struct shell *sh, size_t argc, char **argv) {
     int level = 0, subscribed = 0, online = 0;
     if (active_profile == PILOT_SLOT) {
@@ -130,6 +143,10 @@ static int pilot_status(const struct shell *sh, size_t argc, char **argv) {
             bt_conn_unref(conn);
         }
     }
+    bool bonded = pilot_has_bond();
+    shell_print(sh, "EC34B/2 adv_err=%d save_err=%d mode_reads=%d mode_err=%d cause=%d key_err=%d bond=%d",
+                (int)atomic_get(&adv_err), (int)atomic_get(&profile_err), (int)atomic_get(&mode_reads),
+                (int)atomic_get(&mode_err), (int)atomic_get(&reject_cause), (int)atomic_get(&key_err), bonded);
     shell_print(sh, "slot=%d slot4=%s fd72_adv=%d links=%d mode_writes=%d mode_live=%d",
                 active_profile + 1, zmk_ble_profile_is_open(PILOT_SLOT) ? "free" :
                 (pilot_available() ? "bound" : "occupied"),
@@ -142,7 +159,7 @@ static int pilot_status(const struct shell *sh, size_t argc, char **argv) {
     struct zmk_endpoint_instance ep = zmk_endpoint_get_selected();
     bool routed = ep.transport == ZMK_TRANSPORT_BLE && ep.ble.profile_index == PILOT_SLOT;
     shell_print(sh, "online=%d level=%d hid_ccc=%d route4=%d ready=%d queued=%d",
-                online, level, subscribed, routed, routed && online && level == BT_SECURITY_L4 && subscribed,
+                online, level, subscribed, routed, bonded && routed && online && level == BT_SECURITY_L4 && subscribed,
                 (int)atomic_get(&ec34_reports));
     return 0;
 }

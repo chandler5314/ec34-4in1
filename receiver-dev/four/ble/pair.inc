@@ -1,9 +1,37 @@
 /* SPDX-License-Identifier: MIT
  * Zephyr owns authentication and storage. The application never reads or prints bond keys.
  */
+/* AUTO_SEC_REQ is disabled to allow the pre-pair mode exchange. On a known
+ * reconnect, ask Zephyr to restore L4 before the first HID report is needed.
+ * Never initiate security based on a name, mode hint or address alone. */
+static void pilot_check_bond(const struct bt_bond_info *info, void *user_data) {
+    if (!bt_addr_le_cmp(&info->addr, &profiles[PILOT_SLOT].peer)) {
+        *(bool *)user_data = true;
+    }
+}
+
+static bool pilot_has_bond(void) {
+    if (!pilot_available() || zmk_ble_profile_is_open(PILOT_SLOT)) return false;
+    bool bonded = false;
+    bt_foreach_bond(BT_ID_DEFAULT, pilot_check_bond, &bonded);
+    return bonded;
+}
+
+static void pilot_restore_security(struct bt_conn *conn) {
+    if (active_profile != PILOT_SLOT || !pilot_available() || zmk_ble_active_profile_is_open() ||
+        !is_conn_active_profile(conn) || bt_conn_get_security(conn) >= BT_SECURITY_L4) {
+        return;
+    }
+    if (pilot_has_bond()) {
+        int rc = bt_conn_set_security(conn, BT_SECURITY_L4);
+        if (rc && rc != -EALREADY && rc != -EBUSY) atomic_set(&sec_err, rc);
+    }
+}
+
 static void pilot_keypress(struct bt_conn *conn, enum bt_conn_auth_keypress stage) {
     if (atomic_get(&keypress_enabled)) {
-        (void)bt_conn_auth_keypress_notify(conn, stage);
+        int rc = bt_conn_auth_keypress_notify(conn, stage);
+        if (rc) atomic_set(&key_err, rc);
     }
 }
 
@@ -48,12 +76,19 @@ static enum bt_security_err auth_pairing_accept(struct bt_conn *conn,
      * Only this connection exposes a keyboard IO capability. Check L4 again on completion. */
     const bool can_display = feat->io_capability == 0 || feat->io_capability == 1 ||
                              feat->io_capability == 4;
-    if (!pilot_target(conn) || !pilot_match(conn) || !zmk_ble_active_profile_is_open() ||
-        (feat->auth_req & 0x09) != 0x09 || feat->max_enc_key_size != 16 || !can_display ||
-        !atomic_cas(&confirming, 0, 1)) {
+    int why = 0;
+    if (!pilot_target(conn) || !zmk_ble_active_profile_is_open()) why = 1;
+    else if (!pilot_match(conn)) why = 2;
+    else if ((feat->auth_req & 0x09) != 0x09) why = 3;
+    else if (feat->max_enc_key_size != 16) why = 4;
+    else if (!can_display) why = 5;
+    else if (!atomic_cas(&confirming, 0, 1)) why = 6;
+    atomic_set(&reject_cause, why);
+    if (why) {
         atomic_inc(&rejects);
         return BT_SECURITY_ERR_PAIR_NOT_ALLOWED;
     }
+    atomic_clear(&key_err);
     atomic_set(&keypress_enabled, !!(feat->auth_req & 0x10));
     atomic_inc(&accepted);
     return BT_SECURITY_ERR_SUCCESS;
@@ -112,8 +147,20 @@ static void auth_pairing_complete(struct bt_conn *conn, bool bonded) {
         bt_conn_disconnect(conn, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
         return;
     }
-    memcpy(profiles[PILOT_SLOT].name, PILOT_MARK, sizeof(PILOT_MARK));
-    set_profile_address(PILOT_SLOT, bt_conn_get_dst(conn));
+    /* ZMK's set_profile_address() ignores persistence errors. Commit only the
+     * public slot metadata, then make it visible to routing and status. */
+    struct zmk_ble_profile next = {.name = PILOT_MARK};
+    bt_addr_le_copy(&next.peer, bt_conn_get_dst(conn));
+    int rc = settings_save_one("ble/profiles/" STRINGIFY(PILOT_SLOT), &next, sizeof(next));
+    atomic_set(&profile_err, rc);
+    if (rc) {
+        atomic_inc(&failures);
+        pilot_reset(conn);
+        bt_conn_disconnect(conn, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
+        return;
+    }
+    profiles[PILOT_SLOT] = next;
+    k_work_submit(&raise_profile_changed_event_work);
     atomic_inc(&completions);
     atomic_clear(&confirming);
     atomic_clear(&submitted);

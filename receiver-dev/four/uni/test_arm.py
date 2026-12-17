@@ -71,7 +71,9 @@ def mock(uc, addr, size, name):
             put("command",3)
             t["usb"]=True
             rc = -1
-    elif name in ("ec34_radio_ok","ec34_storage_ready"):
+    elif name == "ec34_radio_ok":
+        rc = int(not t["suspended"])
+    elif name == "ec34_storage_ready":
         rc=1
     elif name == "ec34_radio_init":
         t["init"]+=1
@@ -87,11 +89,15 @@ def mock(uc, addr, size, name):
         cpu.mem_write(a,bytes(range(1,b+1)) if t.get("integrated") else bytes(b))
     elif name == "unifying_pair":
         assert get("phase")==PAIRING
+        assert not t["suspended"]
         t["pairs"]+=1
         if t["cancel"]:
             put("park_requested",1)
             put("command",3)
             rc=1
+        elif t.get("pair_timeout"):
+            t["ms"] += 30000
+            rc=5
     elif name == "ec34_reserve":
         t["reserves"].append(b)
         if t["err"]:
@@ -99,6 +105,7 @@ def mock(uc, addr, size, name):
         else:
             put(c,b+8192)
     elif name == "unifying_connect":
+        assert not t["suspended"]
         t["connect"]+=1
         if t["disconnect"] and t["connect"] == 1:
             rc=5
@@ -117,13 +124,20 @@ def mock(uc, addr, size, name):
         if name != "clock": uc.reg_write(UC_ARM_REG_R1,0)
     elif name == "z_impl_k_sleep":
         t["ms"]+=30
+        if get("phase")==RETRY:
+            assert t["suspended"], "HF clock still held during reconnect backoff"
+            t["backoff"]+=1
         if get("phase")==UNPAIRED or get("parked"):
             stop()
             return
     elif name == "ec34_radio_idle":
+        t["suspended"]=True
         t["idle"]+=1
+    elif name == "ec34_radio_wake":
+        t["suspended"]=False
+        t["wake_calls"]+=1
     else:
-        assert name in ("set","ec34_radio_wake","unifying_tick","z_impl_device_is_ready",
+        assert name in ("set","unifying_tick","z_impl_device_is_ready",
                         "k_work_reschedule","k_work_cancel_delayable")
     uc.reg_write(UC_ARM_REG_R0,rc & 0xffffffff)
     uc.reg_write(UC_ARM_REG_PC,uc.reg_read(UC_ARM_REG_LR))
@@ -137,7 +151,7 @@ def setup(**kw):
     for a,b in segments: cpu.mem_write(a,b)
     t=dict(usb=True,usb_calls=[],fn=1,queue=[],polls=0,bound=False,init=0,pairs=0,
            cancel=False,err=False,reserves=[],connect=0,disconnect=False,encrypted=[],
-           retry=0,ms=100,idle=0)
+           retry=0,ms=100,idle=0,suspended=False,backoff=0,wake_calls=0)
     t.update(kw)
     for name in ("zmk_usb_is_hid_ready zmk_endpoint_send_report zmk_keymap_layer_active "
                  "z_impl_k_msgq_put z_impl_k_msgq_get z_impl_k_msgq_purge ec34_radio_ok "
@@ -222,6 +236,23 @@ put("command",1)
 run("worker",0,0,0)
 assert get("parked")==1 and get("has_pair")==1 and t["pairs"]==1 and not t["reserves"]
 print("PASS aborted pairing keeps stored association, quiesces before changing engines")
+for bound in (False, True):
+    setup(bound=bound,pair_timeout=True)
+    put("command",1)
+    run("worker",0,0,0)
+    assert t["pairs"]==1 and get("has_pair")==int(bound)
+    assert get("pair_result")==(-116 & 0xffffffff)  # Zephyr ETIMEDOUT
+    assert t["connect"]==int(bound)
+    assert t["reserves"]==([12000] if bound else [])
+    assert get("parked") if bound else get("phase")==UNPAIRED
+print("PASS pairing timeout keeps previous slot and reconnects only if already bound")
+setup(err=True)
+put("command",1)
+run("worker",0,0,0)
+assert get("phase")==FAULT and not get("has_pair")
+assert t["reserves"]==[0] and not t["connect"] and not t["encrypted"]
+assert get("pair_result")==0xfffffffb
+print("PASS failed first pairing save never starts a session")
 setup()
 put("command",1)
 run("worker",0,0,0)
@@ -233,9 +264,10 @@ for connected in (False,True):
     setup(usb=connected,bound=True,disconnect=True,retry=2)
     run("worker",0,0,0)
     assert t["pairs"]==0 and t["connect"]==2 and t["reserves"]==[12000]
+    assert t["backoff"]==25 and t["wake_calls"]==2
     assert t["encrypted"]==[12000,12000,12000,12001,12002]
     assert get("parked")==1 and get("forced")
-print("PASS battery and wired reconnect, retry without counter reuse for new data")
+print("PASS battery and wired reconnect, HF clock released during backoff, counter discipline")
 setup(usb=False,bound=True,err=True)
 run("worker",0,0,0)
 assert get("phase")==FAULT and not t["encrypted"] and not get("forced")

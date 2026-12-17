@@ -66,7 +66,16 @@ function ConvertFrom-Ec34Status {
             continue
         }
         $frame += $line
-        if ($frame.Count -eq $patterns.Count) { return $frame }
+        if ($frame.Count -eq $patterns.Count) {
+            # The new firmware prefixes a diagnostic line. Still read older
+            # three-line builds, and never forward arbitrary shell output.
+            $before = $i - $frame.Count
+            if ($Mode -eq 'Bolt' -and $before -ge 0 -and
+                $lines[$before] -cmatch "^EC34B/2 adv_err=$num save_err=$num mode_reads=$num mode_err=$num cause=[0-6] key_err=$num bond=[01]$") {
+                return @($lines[$before]) + $frame
+            }
+            return $frame
+        }
     }
 }
 

@@ -1,0 +1,37 @@
+#Requires -Version 5.1
+# No device access. Dot source -List under a mock, never supply a port.
+$ErrorActionPreference = 'Stop'
+function Get-PnpDevice {
+    [CmdletBinding()] param([switch]$PresentOnly, [string]$Class)
+    if (!$PresentOnly -or $Class -ne 'Ports') { throw 'Unexpected query' }
+}
+$statusScript = Join-Path (Split-Path -Parent $PSScriptRoot) 'read-status.ps1'
+. $statusScript -List | Out-Null
+function Test-Ec34Frame {
+    param([string]$Kind, [string]$SerialText, [string[]]$Expected)
+    $got = @(ConvertFrom-Ec34Status -Mode $Kind -Text $SerialText)
+    if ($got.Count -ne $Expected.Count -or ($got -join '|') -cne ($Expected -join '|')) {
+        throw "Unexpected $Kind output"
+    }
+}
+$bolt = @(
+    'slot=4 slot4=free fd72_adv=1 links=1 mode_writes=0 mode_live=0'
+    'accept=0 reject=1 waiting=0 complete=0 failed=0 last_level=1 sec_err=0 drop=0'
+    'online=0 level=0 hid_ccc=0 route4=0 ready=0 queued=0'
+)
+$detail = 'EC34B/2 adv_err=-12 save_err=-5 mode_reads=1 mode_err=0 cause=2 key_err=0 bond=0'
+$uni = @(
+    'EC34U/1 state=connect saved=1 usb=1 force=1 err=0 pair_rc=-110 attempts=7'
+    'EC34U/1 stage=4 radio=1 acks=3 reports=0 overflow=0'
+)
+$general = 'EC34F/1 engine=ble mode=4 saved=4 slot=4 usb=1 output=0 ready=1 busy=0 err=0'
+$eol = [Environment]::NewLine
+$frame = ($bolt -join $eol) + $eol
+Test-Ec34Frame Bolt ("uart:~> bolt" + $eol + $detail + $eol + $frame) (@($detail) + $bolt)
+Test-Ec34Frame Bolt $frame $bolt
+Test-Ec34Frame Bolt ($detail + ' unexpected' + $eol + $frame) $bolt
+Test-Ec34Frame Bolt ($detail + $eol + $frame.TrimEnd()) @()
+Test-Ec34Frame Bolt ($frame.Replace('mode_writes=0', 'unknown=0')) @()
+Test-Ec34Frame Unifying (($uni -join $eol) + $eol) $uni
+Test-Ec34Frame Four ($general + $eol) @($general)
+'PASS: Bolt v1/v2, incomplete frames, strict filtering, Unifying and four-mode status'

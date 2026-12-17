@@ -28,7 +28,8 @@ def examine(kind):
     assert ("CONFIG_ZMK_BLE=y" in conf)==ble
     assert ("CONFIG_ESB=y" in conf)!=ble
     choices=(["BT_SMP_SC_PAIR_ONLY=y","BT_SMP_ENFORCE_MITM=y","BT_SMP_APP_PAIRING_ACCEPT=y",
-              "BT_SETTINGS=y","ZMK_BLE_PASSKEY_ENTRY=y","BT_PASSKEY_KEYPRESS=y","BT_MAX_PAIRED=5"]
+              "BT_SETTINGS=y","ZMK_BLE_PASSKEY_ENTRY=y","BT_PASSKEY_KEYPRESS=y","BT_MAX_PAIRED=5",
+              "BT_DIS_PNP_VID_SRC=2", "BT_DEVICE_APPEARANCE=961", "ZMK_HID_KEYBOARD_REPORT_SIZE=6"]
              if ble else ["CSPRNG_ENABLED=y","ESB_MAX_PAYLOAD_LENGTH=32","ESB_SYS_TIMER_INSTANCE=2"])
     for assignment in choices+["USB_DEVICE_VID=0x1D50","USB_DEVICE_PID=0x615E",'USB_DEVICE_PRODUCT="EC34"',
         "ZMK_BOOTMODE_BOOTLOADER_MAGIC_VALUE=0x57","SETTINGS_NVS_SECTOR_COUNT=8",
@@ -64,6 +65,7 @@ def examine(kind):
         assert symbol in link,symbol
     if ble:
         assert b"fd72_adv=" in bin and b"route4=" in bin and b"EC34U/1" not in bin
+        assert b"EC34B/2 adv_err=" in bin and b"save_err=" in bin
         assert bytes.fromhex("6d0400201f01008000100000030072fd") in bin
         for symbol in ("bt_conn_auth_cb_overlay","ec34_consume_pairing_key","ec34_hid_subscribed",
                        "ec34_refresh_endpoint","ec34_output_override"):

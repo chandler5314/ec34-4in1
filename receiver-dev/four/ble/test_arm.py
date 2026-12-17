@@ -39,7 +39,8 @@ with (ROOT / "build/zephyr/zmk.elf").open("rb") as stream:
 
 data = {"refs": 0, "submissions": 0, "cancel": 0, "notices": [], "level": 4, "saved": [],
         "drop": 0, "override": 0, "wired": 1, "overlay": 0, "notify": [], "requests": [],
-        "pending": None}
+        "pending": None, "saved_slots": [], "save_error": 0, "bond": None,
+        "real_advertising": False, "starts": [], "stops": 0, "start_error": 0, "stop_error": 0}
 
 
 def bt_call(uc, addr, size, name):
@@ -53,6 +54,50 @@ def bt_call(uc, addr, size, name):
     elif name == "bt_conn_auth_cb_overlay":
         assert b == symbols["bolt_auth"]
         data["overlay"] += 1
+    elif name == "bt_foreach_bond":
+        assert a == 0 and b == symbols["pilot_check_bond"]
+        if data["bond"] is not None:
+            # Run the compiled callback with one synthetic address, no bond keys.
+            uc.mem_write(BYTE + 0x80, data["bond"])
+            uc.reg_write(UC_ARM_REG_R0, BYTE + 0x80)
+            uc.reg_write(UC_ARM_REG_R1, uc.reg_read(UC_ARM_REG_R2))
+            uc.reg_write(UC_ARM_REG_PC, b)
+            return
+    elif name == "settings_save_one":
+        path = bytes(uc.mem_read(a, 30)).split(b"\0")[0]
+        value = bytes(uc.mem_read(b, uc.reg_read(UC_ARM_REG_R2)))
+        result = data["save_error"]
+        if path == b"ble/profiles/3":
+            assert value == b"EC34 FD72".ljust(15, b"\0") + bytes(uc.mem_read(DST, 7))
+            if not result:
+                data["saved"].append(3)
+        else:
+            assert path == b"ble/active_profile" and len(value) == 1 and value[0] < 3
+            if not result:
+                data["saved_slots"].append(value[0])
+    elif name == "update_advertising":
+        if data["real_advertising"]:
+            return
+    elif name == "bt_le_adv_start":
+        slot = bytes(uc.mem_read(symbols["active_profile"], 1))[0]
+        data["starts"].append(slot)
+        # Inspect the actual data passed to Zephyr, including slot changes.
+        # Only FD72 is additional. The original keyboard and battery remain.
+        opts = int.from_bytes(uc.mem_read(a + 4, 4), "little")
+        assert opts & 0x4000b == 0x4000b
+        fields = {}
+        for i in range(uc.reg_read(UC_ARM_REG_R2)):
+            kind, n, ptr = struct.unpack("<BB2xI", uc.mem_read(b + 8*i, 8))
+            assert kind not in fields
+            fields[kind] = bytes(uc.mem_read(ptr, n))
+        services = bytes.fromhex("12 18 0f 18") + (bytes.fromhex("72 fd") if slot == 3 else b"")
+        assert fields == {1: bytes([6]), 0x19: struct.pack("<H", 961), 2: services}
+        assert sum(2 + len(v) for v in fields.values()) + 2 + len(b"EC34") <= 31
+        result = data["start_error"]
+        data["start_error"] = 0
+    elif name == "bt_le_adv_stop":
+        data["stops"] += 1
+        result = data["stop_error"]
     elif name == "z_impl_k_msgq_put":
         if data.get("integration"):
             length = 8 if a == symbols["zmk_hog_keyboard_msgq"] else 12
@@ -106,10 +151,10 @@ def bt_call(uc, addr, size, name):
         data["usb"] = bytes(uc.mem_read(a, b))
         if data.get("integration"):
             assert data["usb"][0] in (1, 2) and not any(data["usb"][1:])
-    elif name not in ("update_advertising", "k_work_submit_to_queue", "k_work_reschedule",
-                      "raise_zmk_endpoint_changed", "raise_zmk_ble_active_profile_changed", "bt_le_adv_stop"):
+    elif name not in ("k_work_submit_to_queue", "k_work_submit", "k_work_reschedule",
+                      "raise_zmk_endpoint_changed", "raise_zmk_ble_active_profile_changed"):
         raise AssertionError(name)
-    uc.reg_write(UC_ARM_REG_R0, result)
+    uc.reg_write(UC_ARM_REG_R0, result & 0xffffffff)
     uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
 
 
@@ -117,7 +162,8 @@ for function in ("bt_conn_index", "bt_conn_get_dst", "bt_conn_ref", "bt_conn_unr
                  "bt_conn_auth_cancel", "bt_conn_auth_keypress_notify", "bt_conn_auth_passkey_entry",
                  "bt_conn_get_security", "bt_conn_disconnect", "set_profile_address", "update_advertising",
                  "zmk_ble_active_profile_is_connected", "zmk_usb_is_hid_ready", "zmk_usb_hid_send_report",
-                 "k_work_reschedule", "bt_conn_get_info", "bt_conn_auth_cb_overlay",
+                 "k_work_reschedule", "bt_conn_get_info", "bt_conn_auth_cb_overlay", "k_work_submit",
+                 "bt_foreach_bond", "settings_save_one", "bt_le_adv_start",
                  "raise_zmk_endpoint_changed", "raise_zmk_ble_active_profile_changed", "bt_le_adv_stop",
                  "z_impl_k_msgq_put", "z_impl_k_msgq_get", "k_work_submit_to_queue",
                  "bt_conn_lookup_addr_le", "bt_conn_set_security", "bt_gatt_notify_cb"):
@@ -279,15 +325,26 @@ assert call("pilot_available") == 1
 cpu.mem_write(symbols["profiles"] + 3 * 22 + 15, bytes([1, 7, 8, 9, 10, 11, 0xc4]))
 assert call("pilot_available") == 0 and hint() != 1
 cpu.mem_write(symbols["profiles"] + 3 * 22 + 15, b"\0" * 7)
-assert hint(byte=1) != 1 and hint(offset=1) != 1 and hint(length=2) != 1
-assert pair() != 0 and read("hint_peer") == 0
+assert hint(byte=1) != 1 and read("mode_err") == 0x13
+assert hint(offset=1) != 1 and read("mode_err") == 7
+assert hint(length=2) != 1 and read("mode_err") == 13
+assert pair() != 0 and read("hint_peer") == 0 and read("reject_cause") == 2
+assert call("read_pnp_id", CONN, 0, BYTE, 7, 0) == 7
+assert bytes(cpu.mem_read(BYTE, 7)) == struct.pack("<BHHH", 2, 0x1d50, 0x615e, 1)
+assert call("mode_read", CONN, 0, BYTE, 1, 0) == 1 and read("mode_reads") == 1
+assert bytes(cpu.mem_read(BYTE, 1)) == bytes([0])
 key(0x5a)
-assert hint() == 1 and hint(OTHER) != 1 and pair(OTHER) != 0
-assert pair(auth=0x05) != 0 and pair(auth=0x0c) != 0 and pair(io=3) != 0 and pair(keysize=12) != 0
+assert hint() == 1 and not read("mode_err")
+assert call("mode_read", CONN, 0, BYTE, 1, 0) == 1 and bytes(cpu.mem_read(BYTE, 1)) == bytes([2])
+assert hint(OTHER) != 1 and pair(OTHER) != 0 and read("reject_cause") == 2
+assert pair(auth=0x05) != 0 and pair(auth=0x0c) != 0 and read("reject_cause") == 3
+assert pair(io=3) != 0 and read("reject_cause") == 5
+assert pair(keysize=12) != 0 and read("reject_cause") == 4
+print("PASS: PnP ID uses USB-IF source, mode read/write and specific rejection diagnostics")
 print("PASS: physical slot selection, occupied slot, mode shape, peer isolation and pairing policy")
 
-for attempt in ("escape", "low", "success"):
-    assert hint() == 1 and pair() == 0
+for attempt in ("escape", "low", "save_failed", "success"):
+    assert hint() == 1 and pair() == 0 and not read("reject_cause")
     assert call("ec34_pairing_busy") == 1 and call("zmk_ble_prof_select", 0) != 0
     call("auth_passkey_entry", CONN)
     assert read("waiting") and data["refs"] == 1
@@ -316,12 +373,30 @@ for attempt in ("escape", "low", "success"):
     assert not read("waiting") and read("submitted") and data["refs"] == 0
     assert data["notices"][-7:] == [1] * 6 + [4]
     data["level"] = 3 if attempt == "low" else 4
+    data["save_error"] = -28 if attempt == "save_failed" else 0
     call("auth_pairing_complete", CONN, 1)
-    assert data["saved"] == ([3] if attempt == "success" else []) and data["drop"] == 1
+    assert data["saved"] == ([3] if attempt == "success" else [])
+    assert data["drop"] == (1 if attempt == "low" else 2)
+    if attempt == "save_failed":
+        assert read("profile_err") == (1 << 32) - 28 and not read("completions")
+        assert call("zmk_ble_active_profile_is_open") and not call("ec34_pairing_busy")
 assert call("ec34_pairing_busy") == 0
-assert data["submissions"] == 2 and data["refs"] == 0 and read("completions") == 1
+assert data["submissions"] == 3 and data["refs"] == 0 and read("completions") == 1
+assert not read("profile_err") and not call("zmk_ble_active_profile_is_open")
 print("PASS: keypad digits 0-9, waiting indicator, leading zeros, early Enter, Delete/Backspace, extra digit, Escape, keypress notices and reference release")
-print("PASS: L3 refused, only L4 requested slot 4 storage (stubbed callbacks)")
+print("PASS: L3 refused, slot storage failure remains unbound, retry commits L4 slot metadata")
+peer = bytes(cpu.mem_read(DST, 7))
+for bond, level, expected in ((None, 1, []), (bytes(7), 1, []), (peer, 1, [4]), (peer, 4, [])):
+    data.update(bond=bond, level=level, requests=[])
+    assert call("pilot_has_bond") == int(bond == peer)
+    call("connected", CONN, 0)
+    assert data["requests"] == expected and data["saved"] == [3]
+data.update(bond=peer, level=1, requests=[])
+cpu.mem_write(DST, bytes([1, 8, 7, 6, 5, 4, 0xc9]))
+call("connected", OTHER, 0)
+assert data["requests"] == [] and not read("waiting")
+cpu.mem_write(DST, peer)
+print("PASS: matching stored Bolt peer requests L4 on reconnect, other addresses and absent bonds do not")
 for kind, size in (("keyboard", 8), ("consumer", 12)):
     data["body_size"] = size
     for slot, later, level, zero, deliver in ((0, 0, 2, False, True), (1, 1, 1, False, False),
@@ -367,4 +442,30 @@ assert call("apply_ble", 4) != 0 and call("ec34_output_override") == 0
 assert call("zmk_ble_active_profile_index") == 0
 assert bytes(cpu.mem_read(symbols["current_instance"], 1)) == b"\x01"
 print("PASS: real mode selector, auto fallback, temporary inhibit, USB restoration and occupied-slot rollback")
+cpu.mem_write(symbols["profiles"] + 3 * 22, bytes(22))
+cpu.mem_write(symbols["advertising_status"], b"\x00")
+data.update(real_advertising=True, connected=0, wired=1, starts=[], stops=0, saved_slots=[])
+assert call("apply_ble", 2) == 0 and data["saved_slots"] == [1]
+assert call("apply_ble", 2) == 0 and data["saved_slots"] == [1]
+assert call("apply_ble", 4) == 0 and data["starts"][-1] == 3
+assert data["saved_slots"] == [1] and data["stops"] == 1
+assert call("apply_ble", 4) == 0 and data["starts"][-2:] == [3, 3] and data["stops"] == 2
+data["start_error"] = -5
+assert call("apply_ble", 4) == (1 << 32) - 5 and read("adv_err") == (1 << 32) - 5
+assert call("apply_ble", 4) == 0 and not read("adv_err")
+data["save_error"] = -28
+assert call("apply_ble", 3) == (1 << 32) - 28 and data["starts"][-2:] == [2, 3]
+assert call("zmk_ble_active_profile_index") == 3 and read("current_mode") == 4
+data["save_error"] = 0
+assert call("apply_ble", 2) == 0 and data["saved_slots"] == [1]
+data["stop_error"] = -5
+assert call("apply_ble", 4) == (1 << 32) - 5 and read("current_mode") == 2
+data.update(stop_error=0, start_error=-12)
+assert call("apply_ble", 4) == (1 << 32) - 12 and read("adv_err") == (1 << 32) - 12
+assert data["starts"][-2:] == [3, 1] and call("zmk_ble_active_profile_index") == 1
+assert read("current_mode") == 2 and data["saved_slots"] == [1]
+assert call("apply_ble", 4) == 0 and data["starts"][-1] == 3
+assert not read("adv_err") and data["saved_slots"] == [1]
+print("PASS: Fn+4 retries advertising, failed switches roll back, ordinary slots persist before reset")
+print("PASS: linked advertising fields, 31-byte budget, keyboard appearance, FD72 only on slot four")
 print("No device or RF test performed")

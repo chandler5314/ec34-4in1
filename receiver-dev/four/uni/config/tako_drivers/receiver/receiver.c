@@ -402,6 +402,9 @@ static void worker(void *a, void *b, void *c) {
         if (rc < 0 || !ec34_radio_ok()) { fail_closed(rc < 0 ? rc : -EIO); return; }
         if (rc && !atomic_get(&command) && !usb_preferred()) {
             atomic_set(&last_error, rc);
+            /* No pending PTX work during backoff. Drop our HFCLK reference
+             * while the receiver is absent. prepare() wakes ESB before reuse. */
+            ec34_radio_idle();
             for (int i = 0; i < 25 && !atomic_get(&command) && !usb_preferred(); i++)
                 k_sleep(K_MSEC(20));
         }

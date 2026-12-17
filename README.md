@@ -4,6 +4,8 @@
 
 > **实验版，尚未完成实机验收。** 已通过编译、镜像校验和 ARM 模拟。Windows 已识别 Bolt 接收器 `046D:C548`，键盘的实际启动、配对、按键和重连仍待测试。建议保留原先能用的 UF2，再试刷新版。
 
+本次修复了 Bolt 广播失败后无法重试、槽位写入失败误报成功，以及快速切换后普通蓝牙槽记忆丢失的问题。优联找不到接收器时，在两轮重连的等待期间释放高频时钟。[配对流程对照和测试范围](PAIRING.md)列出了尚需实机验证的部分。
+
 ## 下载
 
 | 文件 | 用途 |
@@ -14,11 +16,11 @@
 
 这是四模固件的独立仓库。原双模工程保留在 [tako34-config](https://github.com/chandler5314/tako34-config)。请从上表下载四模试刷包。
 
-下载后可用 `Get-FileHash .\EC34-4in1.uf2 -Algorithm SHA256` 核对解压后的 UF2。当前版本文件大小为 1,038,336 字节，SHA-256 为 `07c0a8197ddd63864d1051f8d87ee6120af4213dbf99cf5683e93fc1fe3f46c1`。
+下载后可用 `Get-FileHash .\EC34-4in1.uf2 -Algorithm SHA256` 核对解压后的 UF2。当前版本文件大小为 1,038,336 字节，SHA-256 为 `6227475c359b9826435ac0f1bb71e40e9f203de826c1d80d45e1456c67d0d406`。
 
 ## 第一次使用
 
-1. 确认是本项目的 EC34，备份可用的旧 UF2，准备另一把键盘操作电脑。先熟悉原板的硬件复位引导方法。用 USB 数据线连接 EC34。
+1. **旧固件下 Fn + 0 会清除当前蓝牙绑定，Fn + 小数点会清空所有绑定。请等刷完新版再测试四模快捷键。** 确认是本项目的 EC34，备份可用的旧 UF2，准备另一把键盘操作电脑。先熟悉原板的硬件复位引导方法。用 USB 数据线连接 EC34。
 2. 按 **Fn + 小键盘 5** 进入原引导盘。只复制一次 `EC34-4in1.uf2`，等待自动重启。不要刷写罗技接收器，不要清空原配对或格式化引导盘。
 3. 按 **Fn + 0** 验证有线输入。打开解压目录中的 `EC34.html`，按页面提示测试松键、漏键和重复输入。
 4. 用下表切换。先松开其他键，按住 Fn，再按下并松开小键盘数字，最后松开 Fn。**进入或离开优联会暂时重启，等几秒即可。** 其他模式直接切换。成功选择后断电记忆。
@@ -41,7 +43,7 @@ Fn 在顶行左起第二个。这里的数字都是小键盘上的实体键。
 
 ## 连接接收器
 
-**Bolt（绿色标志）**　打开 [Logi Web Connect](https://logiwebconnect.com/) 或 Logi Options+，选择对应接收器并添加设备。按 Fn + 4，松开 Fn。若界面发现 EC34 并显示六位码，等状态灯快闪或状态中出现 `waiting=1`，在 EC34 上直接按六个数字，再按小键盘 Enter。0–9 都能输入，前导零要保留，Num Lock 不影响配对。退格或 Delete 清空本轮数字，Esc 取消。[罗技配对码说明](https://hub.sync.logitech.com/mx-anywhere-3/post/logi-bolt-mice-keyboards-and-combos-connection-and-security-information-JNL4B0y7w0M8TGV)
+**Bolt（绿色标志）**　打开 [Logi Web Connect](https://logiwebconnect.com/) 或 Logi Options+，选择对应接收器并添加设备。按 Fn + 4，松开 Fn。若搜索超时，在电脑端重新添加设备，再按一次 Fn + 4 重开广播。若界面发现 EC34 并显示六位码，等状态灯快闪或状态中出现 `waiting=1`，在 EC34 上直接按六个数字，再按小键盘 Enter。0–9 都能输入，前导零要保留，Num Lock 不影响配对。退格或 Delete 清空本轮数字，Esc 取消。[罗技配对码说明](https://hub.sync.logitech.com/mx-anywhere-3/post/logi-bolt-mice-keyboards-and-combos-connection-and-security-information-JNL4B0y7w0M8TGV)
 
 **优联（橙色标志）**　先按 Fn + 6 并等重启完成。让接收器进入添加设备状态，再同时按住 Fn + 9 三秒，灯快闪后松开。已配对时只需 Fn + 6。重新配对成功会替换键盘保存的优联记录。
 

@@ -26,14 +26,14 @@
 ## 无线端实现与边界
 
 - [普通蓝牙和 Bolt](ble/prepare.py)只对固定版本的 ZMK 临时副本打补丁。分别使用[服务与状态](ble/pilot.inc)、[认证策略](ble/pair.inc)和[数字处理](ble/keys.inc)。普通槽保留原有安全协商，第四槽单连接注册密码输入回调，要求 LE Secure Connections、认证与 L4，绑定占用时拒绝覆盖。输入验证码时拦截数字，避免发往其他主机。HOG 队列记录原目标，禁止跨槽发送旧按键。
-- [罗技键盘配对码说明](https://hub.sync.logitech.com/mx-anywhere-3/post/logi-bolt-mice-keyboards-and-combos-connection-and-security-information-JNL4B0y7w0M8TGV)和[接收器安全等级](https://hub.sync.logitech.com/receivers/post/what-security-manager-protocols-does-logi-bolt-use-for-pairing-bonding-AKUH4FEhxB5BNct)支持六位码和 L4 设置。[公开的鼠标接收器研究](https://github.com/valeronm/spare-dongle/blob/097efa5362015e3d26979f1f3b37ba9bb60214ff/docs/bolt.md#on-air)记录了 FD72 发现和模式写入。键盘广播筛选、专用服务或型号资格仍可能有差异。使用 EC34 的名称和原 ZMK 标识，未移植 XORLink 二进制。
+- [罗技键盘配对码说明](https://hub.sync.logitech.com/mx-anywhere-3/post/logi-bolt-mice-keyboards-and-combos-connection-and-security-information-JNL4B0y7w0M8TGV)和[接收器安全等级](https://hub.sync.logitech.com/receivers/post/what-security-manager-protocols-does-logi-bolt-use-for-pairing-bonding-AKUH4FEhxB5BNct)支持六位码和 L4 设置。[公开的鼠标接收器研究](https://github.com/valeronm/spare-dongle/blob/097efa5362015e3d26979f1f3b37ba9bb60214ff/docs/bolt.md#on-air)记录了 FD72 发现和模式写入。键盘广播筛选、专用服务或型号资格仍可能有差异。使用 EC34 名称和 ZMK 的原 USB VID/PID。设备信息服务的 PnP ID 来源标记为 USB-IF。未移植 XORLink 二进制。详见[配对复核](../../PAIRING.md)。
 - [优联设备端](uni/config/tako_drivers/receiver/receiver.c)沿用上一版的[适配层](uni/config/tako_drivers/receiver/radio.c)与[独立配对记录](uni/config/tako_drivers/receiver/storage.c)。普通蓝牙和 Bolt 运行时不启用 ESB，优联模式下不启动 BLE。优联配对必须在此模式长按 Fn + 9。Fn + 0、1、2、3、4 或 8 会先让发送线程结束、发出松键报告并暂停，然后切换。无法得到接收器确认的报告不会排队到下一次连接。
 - 公开来源包括 [decrazyo/unifying](https://github.com/decrazyo/unifying/tree/ca311537f115972cfb249c738f208d74ac4370d6) 和 [Nordic ESB](https://github.com/nrfconnect/sdk-nrf/tree/89ba1294ac9b624e28271a5c71e99193ed4d92a4/subsys/esb)。复用上一阶段本机依赖，保留 [GPLv3](../unifying/deps/unifying/LICENSE)及 [Nordic-5-Clause](../nordic-esb/LICENSE)许可。本项目的目标硬件为 Nordic nRF52840。第三方组件请分别查看各目录的许可证和声明。
 - Windows 端只读检查确认了 `046D:C548` Bolt，13 个 USB/HID 节点状态均为 OK。未连接 EC34 或优联接收器，未查询绑定、未发配对命令。实机尚待验证的内容包括首次启动、射频时序、配对、切换重枚举、实际主机输入、断电重连和续航。不能根据接收器枚举或模拟结果声称四种模式均已可用。
 
 ## 复现本地编译
 
-请先按[构建环境说明](../../README-build.md)准备环境。在本项目的 EC34-4in1 目录运行以下命令。目标为 nice_nano//zmk + tako_left，ZMK 固定在 ed56d81db79cf3a6e5dc02697277c0fad880ad34，Zephyr 固定在 10ba6d0cb38bc3d258775d27982f707599320085。
+请先按[构建环境说明](../../README-build.md)准备环境。在独立仓库根目录运行以下命令。目标为 nice_nano//zmk + tako_left，ZMK 固定在 ed56d81db79cf3a6e5dc02697277c0fad880ad34，Zephyr 固定在 10ba6d0cb38bc3d258775d27982f707599320085。
 
 ```powershell
 python -B receiver-dev/four/build.py

@@ -40,35 +40,91 @@ def patch_app(source, app, root):
     ble = read("ble.c")
     ble = once(ble, "RING_BUF_DECLARE(passkey_entries, PASSKEY_DIGITS);", "")
     ble = once(ble, "static void raise_profile_changed_event(void) {",
-               '#include "pilot.inc"\nstatic void pilot_reset(struct bt_conn *conn);\n\n'
+               '#include "pilot.inc"\nstatic void pilot_reset(struct bt_conn *conn);\n'
+               'static void pilot_restore_security(struct bt_conn *conn);\n\n'
                'static void raise_profile_changed_event(void) {')
     ble = once(ble, "bt_le_adv_start(ZMK_ADV_CONN_NAME, zmk_ble_ad, ARRAY_SIZE(zmk_ble_ad), NULL, 0)",
                "pilot_advertise()")
-    ble = once(ble, 'settings_save_one("ble/active_profile", &active_profile, sizeof(active_profile));',
-               '''uint8_t slot = active_profile;
-    if (slot != PILOT_SLOT) {
-        settings_save_one("ble/active_profile", &slot, sizeof(slot));
-    }''')
-    ble = once(ble, "active_profile = index;\n    ble_save_profile();",
-               '''if ((index == PILOT_SLOT && !pilot_available()) || ec34_pairing_busy()) {
+    ble = replace_span(ble, "#if IS_ENABLED(CONFIG_SETTINGS)\nstatic void ble_save_profile_work(",
+                       "int zmk_ble_prof_select(uint8_t index)", '''/* A delayed callback could observe
+ * the Bolt slot instead of the ordinary slot, or be lost to an ESB reboot. */
+static uint8_t saved_ordinary;
+static int save_ordinary(uint8_t index) {
+    if (index >= PILOT_SLOT || index == saved_ordinary) return 0;
+    int rc = settings_save_one("ble/active_profile", &index, sizeof(index));
+    if (!rc) saved_ordinary = index;
+    return rc;
+}''')
+    ble = once(ble, "    k_work_init_delayable(&ble_save_work, ble_save_profile_work);", "")
+    ble = once(ble, '''    if (active_profile == index) {
+        return 0;
+    }
+
+    active_profile = index;
+    ble_save_profile();
+
+    update_advertising();
+
+    raise_profile_changed_event();''',
+               '''    if ((index == PILOT_SLOT && !pilot_available()) || ec34_pairing_busy()) {
         return -EBUSY;
     }
-    if (active_profile == PILOT_SLOT || index == PILOT_SLOT) {
-        if (advertising_status != ZMK_ADV_NONE) {
-            int err;
-            CHECKED_ADV_STOP();
+    const uint8_t previous = active_profile;
+    if (previous == index && index != PILOT_SLOT) {
+        return 0;
+    }
+    /* An explicit Fn+4 retry must also recover a stopped or stale advertiser.
+     * bt_le_adv_stop() is idempotent for this pinned Zephyr version. */
+    if (previous == PILOT_SLOT || index == PILOT_SLOT) {
+        int rc = bt_le_adv_stop();
+        if (rc) {
+            atomic_set(&adv_err, rc);
+            return rc;
         }
-        atomic_clear(&hint_peer);
+        advertising_status = ZMK_ADV_NONE;
     }
     active_profile = index;
-    if (index != PILOT_SLOT) {
-        ble_save_profile();
-    }''')
+    int rc = update_advertising();
+    if (rc) {
+        active_profile = previous;
+        if (previous != index) {
+            int restore = update_advertising();
+            if (restore) rc = restore;
+        }
+        atomic_set(&adv_err, rc);
+        return rc;
+    }
+    atomic_clear(&adv_err);
+    rc = save_ordinary(index);
+    if (rc) {
+        active_profile = previous;
+        /* A failed switch out of Bolt may already be advertising regular HID.
+         * Restore its previous advertisement before accepting another request. */
+        int restore = 0;
+        if (previous == PILOT_SLOT) {
+            restore = bt_le_adv_stop();
+            if (!restore) advertising_status = ZMK_ADV_NONE;
+        }
+        if (!restore) restore = update_advertising();
+        atomic_set(&adv_err, restore);
+        return rc;
+    }
+    if (previous != index) atomic_clear(&hint_peer);
+    if (index == PILOT_SLOT && !zmk_ble_active_profile_is_open()) {
+        struct bt_conn *conn = zmk_ble_active_profile_conn();
+        if (conn) {
+            pilot_restore_security(conn);
+            bt_conn_unref(conn);
+        }
+    }
+    if (previous == index) return 0;
+    raise_profile_changed_event();''')
     ble = once(ble, "static int zmk_ble_complete_startup(void) {",
                '''static int zmk_ble_complete_startup(void) {
     if (active_profile >= PILOT_SLOT) {
         active_profile = 0; /* Supervisor may explicitly reselect the receiver after startup. */
-    }''')
+    }
+    saved_ordinary = active_profile;''')
     ble = once(ble, 'LOG_DBG("Connected %s", addr);',
                '''atomic_set(&connection_slot[bt_conn_index(conn)], active_profile + 1);
     if (active_profile == PILOT_SLOT) {
@@ -78,6 +134,7 @@ def patch_app(source, app, root):
             bt_conn_disconnect(conn, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
             return;
         }
+        pilot_restore_security(conn);
     }''')
     ble = once(ble, "static void disconnected(struct bt_conn *conn, uint8_t reason) {",
                '''static void disconnected(struct bt_conn *conn, uint8_t reason) {
