@@ -15,7 +15,7 @@ List matching USB CDC ports, or read EC34 keyboard status on one chosen port.
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('Unifying', 'Bolt', 'Four', 'Diagnostics')] [string] $Mode,
+    [ValidateSet('Unifying', 'Bolt', 'Four', 'Diagnostics','Att')] [string] $Mode,
     [ValidatePattern('\ACOM[1-9][0-9]{0,4}\z')] [string] $Port,
     [ValidateRange(1, 30)] [int] $Count = 1,
     [switch] $List
@@ -51,6 +51,13 @@ function ConvertFrom-Ec34Status {
         $patterns = @(
             "^EC34D/1 uptime_ms=$countPattern sessions=$countPattern losses=$countPattern recoveries=$countPattern fast=$countPattern offline=$countPattern$"
             "^EC34D/1 last_ms=$countPattern cause=(none|report|tick|overflow|radio) rc=$num$"
+        )
+    } elseif ($Mode -eq 'Att') {
+        $cnt='[0-9]{1,10}'
+        $patterns=@(
+            "^EC34A/1 mtu=$cnt info=$cnt find=$cnt type=$cnt read=$cnt blob=$cnt group=$cnt write=$cnt cmd=$cnt multi=$cnt$"
+            "^EC34A/1 gatt=$cnt gap=$cnt bas=$cnt dis=$cnt hid=$cnt fd72=$cnt var=$cnt prep=$cnt exec=$cnt$"
+            "^EC34A/1 op=$cnt handle=$cnt notfound=$cnt errors=$cnt err_op=$cnt err=$cnt opened=$cnt pnp=$cnt mode=$cnt seen=$cnt kind=$cnt post=$cnt$"
         )
     } elseif ($Mode -eq 'Bolt') {
         $patterns = @(
@@ -117,6 +124,7 @@ $query = switch ($Mode) {
     'Four'     { "ec34`r" }
     'Unifying' { "ec34u`r" }
     'Diagnostics' { "ec34diag`r" }
+    'Att'     { "ec34att`r" }
     'Bolt'     { "bolt`r" }
     default    { throw 'Unknown mode.' }
 }
@@ -146,3 +154,4 @@ try {
 } finally {
     $serial.Dispose()
 }
+

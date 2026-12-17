@@ -1,5 +1,7 @@
 # EC34 接收器配对复核
 
+> 本文记录到第五版。第六至十二版的六位码、L4 认证与接收器状态请看[后续实测](RESULTS.md)。
+
 [试刷和排查步骤](firmware/README.md) · [本次编译的离线测试记录](receiver-dev/four/tests.log) · [固件哈希及验证范围](firmware/checks.json)
 
 目标是用自己的键盘和接收器进行正常配对及输入。当前版本使用 EC34 名称，普通蓝牙保留原来的 1–3 槽，Bolt 用第四槽，优联另存一份记录。没有实现 Craft 身份、Options+ 管理或 Flow。Web Connect 的设备名称、完成配对、真正能输入和断电能重连需要分别验证。

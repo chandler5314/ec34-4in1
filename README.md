@@ -1,8 +1,10 @@
-# EC34 四模键盘 · Bolt 发现与优联重连测试版
+# EC34 四模键盘 · Bolt 安全配对与回连实验
 
 在 EC34 静电容键盘上，用一份 ZMK 固件切换 **USB、普通蓝牙、Logitech Unifying 优联和 Logi Bolt**。适配本项目 EC34 的 E73 nRF52840 主控、原有扫描电路和 UF2 引导程序。保留默认键位和原来的三个蓝牙槽。
 
-> **第五版测试固件。绿色 Bolt C548 已能发现 EC34，首次配对在六位码前断开，尚不能通过 Bolt 输入。** 本版在第四槽限时发现时增加独立的扫描响应。优联程序与第四版相同，第四版已实测启动和输入，长期稳定性待验证。详见[扫描响应对照与实机记录](PAIRING.md#实机验收记录)。
+> **第十二版实验固件，尚未实现 Bolt 输入。** 真机已验证发现、六位数字输入、键盘端 L4 认证与本地绑定。C548 的新槽位信息仍可能无法读取。优联可用但仍有间歇掉线。需稳定输入时请使用 USB 或普通蓝牙。详见[第六至十二版实测](RESULTS.md)。
+
+本分支在[第五版基础](https://github.com/chandler5314/ec34-4in1/tree/7ec0b0ecfeab11d45c4a803a4fd772adfc8f2f5a)上加入[实验源码](ec34-review/gatt-reconnect)。构建本版请按[实验版构建说明](BUILD-experiment.md)完成两个阶段。直接运行基础构建脚本只会生成第五版。
 
 第四槽未绑定时，短按 Fn + 4 可开启两分钟的限时发现。主广播列出本机的完整 16 位服务列表。主动扫描时，键盘还会返回本机名称与 FD72 服务数据。从优联切过来会重启一次，请等重启结束后再短按 Fn + 4 开始测试。按 Fn + 6 可回到保留的优联连接。用 `ec34diag` 可查看已恢复的优联中断时长。尚未测量对续航的影响。[测试流程](PAIRING.md#候选版测试流程)
 
@@ -10,13 +12,13 @@
 
 | 文件 | 用途 |
 | --- | --- |
-| **[下载四模测试版 ZIP](https://github.com/chandler5314/ec34-4in1/raw/refs/heads/test-bolt-scan-response/firmware/EC34-4in1.zip)** | 解压后包含唯一一份可刷固件、中文说明、离线键位图和 Windows 检查工具 |
-| [只下载测试版 UF2](https://github.com/chandler5314/ec34-4in1/raw/refs/heads/test-bolt-scan-response/firmware/EC34-4in1.uf2) | 直接复制到 EC34 的 UF2 引导盘 |
+| **[下载四模测试版 ZIP](https://github.com/chandler5314/ec34-4in1/raw/refs/heads/test-bolt-l4-reconnect/firmware/EC34-4in1.zip)** | 解压后包含唯一一份可刷固件、中文说明、离线键位图和 Windows 检查工具 |
+| [只下载测试版 UF2](https://github.com/chandler5314/ec34-4in1/raw/refs/heads/test-bolt-l4-reconnect/firmware/EC34-4in1.uf2) | 直接复制到 EC34 的 UF2 引导盘 |
 | [完整中文指南](firmware/README.md) · [校验信息](firmware/checks.json) | 刷写顺序、配对、状态含义和故障回退 |
 
 这是四模固件的独立仓库。原双模工程保留在 [tako34-config](https://github.com/chandler5314/tako34-config)。请从上表下载四模试刷包。
 
-下载后可用 `Get-FileHash .\EC34-4in1.uf2 -Algorithm SHA256` 核对解压后的 UF2。当前版本文件大小为 1,041,408 字节，SHA-256 为 `f06e350877466270849a712a6164c5f109bbc841e153c3aa71427a86b592aaf5`。
+下载后可用 `Get-FileHash .\EC34-4in1.uf2 -Algorithm SHA256` 核对解压后的 UF2。当前版本文件大小为 1,041,408 字节，SHA-256 为 `a035a2c87101e3a2aec1372ddc6b6b684ac160ffca916403e1fa6c5a35d06f17`。
 
 ## 第一次使用
 
@@ -45,7 +47,7 @@ Fn 在顶行左起第二个。这里的数字都是小键盘上的实体键。
 
 日常使用优联按 **Fn + 6** 即可。只有第一次配对或确实要更换接收器时才长按 Fn + 9。四模版下若切到 Bolt 后无法输入，按 Fn + 0 回到 USB，或按 Fn + 1 回到已绑定的普通蓝牙第 1 槽。无需删除其他配对。
 
-**Bolt（绿色标志）**　打开 [Logi Web Connect](https://logiwebconnect.com/) 或 Logi Options+，选择对应接收器并添加设备。按 Fn + 4，松开 Fn。若搜索超时，在电脑端重新添加设备，再按一次 Fn + 4 重开广播。若界面发现 EC34 并显示六位码，等状态灯快闪或状态中出现 `waiting=1`，在 EC34 上直接按六个数字，再按小键盘 Enter。0–9 都能输入，前导零要保留，Num Lock 不影响配对。退格或 Delete 清空本轮数字，Esc 取消。[罗技配对码说明](https://hub.sync.logitech.com/mx-anywhere-3/post/logi-bolt-mice-keyboards-and-combos-connection-and-security-information-JNL4B0y7w0M8TGV)
+**Bolt（绿色标志，仅限实验）**　请预留未使用的测试接收器。失败可能留下无法读取的新槽位。已绑定时不要重复配对。　打开 [Logi Web Connect](https://logiwebconnect.com/) 或 Logi Options+，选择对应接收器并添加设备。按 Fn + 4，松开 Fn。若搜索超时，在电脑端重新添加设备，再按一次 Fn + 4 重开广播。若界面发现 EC34 并显示六位码，等状态灯快闪或状态中出现 `waiting=1`，在 EC34 上直接按六个数字，再按小键盘 Enter。0–9 都能输入，前导零要保留，Num Lock 不影响配对。退格或 Delete 清空本轮数字，Esc 取消。[罗技配对码说明](https://hub.sync.logitech.com/mx-anywhere-3/post/logi-bolt-mice-keyboards-and-combos-connection-and-security-information-JNL4B0y7w0M8TGV)
 
 **优联（橙色标志）**　先按 Fn + 6 并等重启完成。让接收器进入添加设备状态，再同时按住 Fn + 9 三秒，灯快闪后松开。已配对时只需 Fn + 6。重新配对成功会替换键盘保存的优联记录。
 
@@ -68,8 +70,8 @@ Fn 在顶行左起第二个。这里的数字都是小键盘上的实体键。
 
 ## 源码与测试
 
-- [Windows 构建步骤](README-build.md) · [构建脚本](receiver-dev/four/build.py) · [固件结构和测试细节](receiver-dev/four/README.md)
+- [实验版构建步骤](BUILD-experiment.md) · [基础环境](README-build.md) · [构建脚本](receiver-dev/four/build.py) · [固件结构和测试细节](receiver-dev/four/README.md)
 - [模式切换](receiver-dev/four/common/modes.c) · [启动入口](receiver-dev/four/selector/selector.c) · [蓝牙与 Bolt](receiver-dev/four/ble) · [优联](receiver-dev/four/uni)
-- [离线测试记录](receiver-dev/four/tests.log) · [组件来源与许可](NOTICE.md)
+- [第十二版离线检查](TESTS-12.txt) · [第五版离线测试记录](receiver-dev/four/tests.log) · [组件来源与许可](NOTICE.md)
 
 四模固件不含校准改动。暂未验证软件管理、Flow 或 Craft 型号识别，不承诺这些功能。

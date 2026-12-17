@@ -1,0 +1,125 @@
+"""Pure transforms for a test-only Zephyr + ZMK source copy.
+
+No hardware, subprocess, filesystem or build-system access. Feed normalized
+source text. Both the host and application transformations must be applied.
+"""
+import hashlib
+
+HOST_SHA = "5eb4fb81162d76e4eb7e7bd640ee5476eaf1d0877cda510681a3de8a23ef4771"
+
+
+def once(s, needle, replacement):
+    if s.count(needle) != 1:
+        raise ValueError("Expected one insertion point: " + needle[:70])
+    return s.replace(needle, replacement, 1)
+
+
+def subsection(s, name, before, after):
+    start = s.index("static uint8_t " + name + "(")
+    end = s.index("\n}", start)
+    return s[:start] + once(s[start:end], before, after) + s[end:]
+
+
+def att_host(s):
+    if hashlib.sha256(s.encode("utf8")).hexdigest() != HOST_SHA:
+        raise ValueError("Not the audited Zephyr att.c revision")
+    s = once(s, 'LOG_MODULE_REGISTER(bt_att);', '''LOG_MODULE_REGISTER(bt_att);
+extern void ec34_audit_method(struct bt_conn *conn, uint8_t op, uint8_t err);
+extern void ec34_audit_local(struct bt_conn *conn, uint16_t handle);''')
+    # No slicing or parsing of packet data. The normal kernel checks length,
+    # connection, dispatch method, type and minimum request size first.
+    call = 'err = handler->func(att_chan, buf);'
+    s = once(s, call, '''if (handler->type == ATT_REQUEST || handler->type == ATT_COMMAND) {
+            ec34_audit_method(conn, hdr->code, 0);
+        }
+        ''' + call)
+    # Here the *local* server has assembled an error response, not proof of
+    # delivery. Deliberately do not pass the peer-specified request handle.
+    s = once(s, 'rsp->error = err;', '''rsp->error = err;
+    ec34_audit_method(chan->chan.chan.conn, req, err);''')
+    # These callbacks receive only handles already visited by the local GATT
+    # iterator. Count matched local targets, not necessarily successful reads.
+    for fn, conn in [('read_cb','conn'), ('read_vl_cb','conn'), ('write_cb','data->conn'), ('read_type_cb','conn')]:
+        marker = '/* Check attribute permissions */' if fn != 'read_type_cb' else 'LOG_DBG("handle 0x%04x", handle);'
+        s = subsection(s, fn, marker, 'ec34_audit_local(' + conn + ', handle);\n\t' + marker)
+    for n in (16, 128):
+        marker = f'data->info{n}->handle = sys_cpu_to_le16(handle);'
+        s = subsection(s, "find_info_cb", marker, marker + '\n\t\tec34_audit_local(chan->chan.chan.conn, handle);')
+    marker = '/* If service has been found, error should be cleared */'
+    s = subsection(s, 'find_type_cb', marker, 'ec34_audit_local(conn, handle);\n\t' + marker)
+    marker = '/* continue only if there are still space for more items */'
+    s = subsection(s, 'read_group_cb', marker, 'ec34_audit_local(chan->chan.chan.conn, handle);\n\t' + marker)
+    return s
+
+
+def zmk_ble(s):
+    # s is the output of EC34's prepare.py, not the stock ZMK checkout.
+    s = once(s, '#include "pilot.inc"', '''static void audit_disarm(void);
+#include "pilot.inc"
+#include "audit.inc"''')
+    marker = '        pilot_restore_security(conn);\n    }\n\n    update_advertising();'
+    s = once(s, marker, '        audit_opened(conn);\n' + marker)
+    marker = '    pilot_reset(conn);\n    atomic_clear(&connection_slot[bt_conn_index(conn)]);'
+    return once(s, marker, '    audit_closed(conn);\n' + marker)
+
+
+def pilot(s):
+    s = once(s, '''    if (atomic_get(&pilot_limited) && zmk_ble_profile_is_open(PILOT_SLOT)) {
+        ad[0].data = &flags;''','''    const bool discovery = atomic_get(&pilot_limited) && zmk_ble_profile_is_open(PILOT_SLOT);
+    const bool reconnect = !zmk_ble_profile_is_open(PILOT_SLOT) && pilot_available();
+    /* General mode keeps its own flags and slow interval. Provide the same
+     * complete service list and scan response to an already bonded receiver.
+     * No limited discovery, new pairing policy or additional profiles. */
+    if (discovery || reconnect) {
+        if (discovery) ad[0].data = &flags;''')
+    s = once(s, '''        param.interval_min = 0x0030; /* 30 ms in 0.625 ms units */
+        param.interval_max = 0x0050; /* 50 ms */''','''        if (discovery) {
+            param.interval_min = 0x0030;
+            param.interval_max = 0x0050;
+        }''')
+    s = once(s,'static atomic_t pilot_limited;', '''static atomic_t pilot_limited;
+static atomic_t metadata_reads[CONFIG_BT_MAX_CONN];
+static atomic_t mode_kind, status_updates;
+static void reset_metadata(void) {
+    for (int i=0;i<CONFIG_BT_MAX_CONN;i++) atomic_clear(&metadata_reads[i]);
+}''')
+    marker = 'bool ec34_bolt_arm(bool enable) {'
+    s = once(s, marker, marker + '\n    audit_disarm();\n    reset_metadata();')
+    s = once(s,'    if (*(const uint8_t *)buf != 2) {','''    /* A transport selection cannot authenticate the host. Test the keyboard
+     * class code on top of the previous mouse observation. Only consider
+     * the new case on a physically armed unbound link after all four reads.
+     * Authentication still needs the user's passkey and LE SC level 4. */
+    /* After passkey verification the receiver sends another single-byte
+     * transport indication. It is not a second pairing request. Acknowledge
+     * the status on the authenticated selected link without changing mode,
+     * authorization, profile data or HID routing. Never retain its contents. */
+    if (bt_conn_get_security(conn)==BT_SECURITY_L4 &&
+        ((!zmk_ble_active_profile_is_open() && zmk_ble_profile_index(bt_conn_get_dst(conn))==PILOT_SLOT) ||
+         (pilot_match(conn) && atomic_get(&submitted) && atomic_get(&confirming)))) {
+        atomic_inc(&status_updates);
+        atomic_clear(&mode_err);
+        return len;
+    }
+    const uint8_t request = *(const uint8_t *)buf;
+    const bool keyboard = request == 1 && atomic_get(&pilot_limited) &&
+        zmk_ble_active_profile_is_open() && bt_conn_get_security(conn)==BT_SECURITY_L1 &&
+        atomic_get(&metadata_reads[bt_conn_index(conn)])==15;
+    atomic_set(&mode_kind, request == 1 ? 1 : request == 2 ? 2 : 3);
+    if (request != 2 && !keyboard) {''')
+    start = s.index('static ssize_t mode_read(')
+    end = s.index('static ssize_t mode_denied(', start)
+    s = s[:start] + s[end:]
+    start = s.index('/* Public observation of mouse mode selection,')
+    end = s.index('static bool pilot_has_bond(void);', start)
+    from pathlib import Path
+    layout = Path(__file__).with_name("declarations.inc").read_text(encoding="utf8")
+    return s[:start] + layout + "\n" + s[end:]
+
+
+def pair(s):
+    s = once(s,'static void pilot_reset(struct bt_conn *conn) {',
+             'static void pilot_reset(struct bt_conn *conn) {\n    atomic_clear(&metadata_reads[bt_conn_index(conn)]);')
+    for marker in ('static void pilot_reset(struct bt_conn *conn) {', '    const bool can_display ='):
+        s = once(s, marker, (marker + '\n    audit_closed(conn);') if marker.endswith('{')
+                 else ('    audit_closed(conn);\n' + marker))
+    return s
