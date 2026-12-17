@@ -77,12 +77,30 @@ static const struct bt_data pilot_data[] = {
 /* Advertise our own complete set of 16-bit primary services during initial
  * discovery. CSS 1.1 excludes GAP/GATT. The offline ELF audit checks the
  * linked database so a new service cannot silently make the list incomplete.
+ * During limited discovery only, test HID and FD72 adjacent in the list.
  * Keep ordinary profiles and the general advertisement unchanged. */
 BUILD_ASSERT(IS_ENABLED(CONFIG_BT_DIS) && IS_ENABLED(CONFIG_BT_BAS));
 static const struct bt_data pilot_services =
     BT_DATA_BYTES(BT_DATA_UUID16_ALL, BT_UUID_16_ENCODE(BT_UUID_HIDS_VAL),
-                  BT_UUID_16_ENCODE(BT_UUID_BAS_VAL), BT_UUID_16_ENCODE(0xfd72),
+                  BT_UUID_16_ENCODE(0xfd72), BT_UUID_16_ENCODE(BT_UUID_BAS_VAL),
                   BT_UUID_16_ENCODE(BT_UUID_DIS_VAL));
+
+/* Experimental scan response on a physically opened, unbound slot only.
+ * The service data layout is a compatibility hypothesis based on public
+ * keyboard observations, not a published vendor spec. Advertise the same
+ * product number that this board provides in its own DIS PnP ID. Do not
+ * copy a reference device's ID, address, pairing data or manufacturer AD.
+ * The final byte has varied across public examples. Use zero for the
+ * unknown field, consistent with an observed keyboard and our 0 dBm build.
+ * The normal L4 and passkey gates are independent of this metadata. */
+BUILD_ASSERT(IS_ENABLED(CONFIG_BT_DIS_PNP) && CONFIG_BT_DIS_PNP_PID == 0x615e);
+BUILD_ASSERT(CONFIG_BT_DEVICE_APPEARANCE == 961 && CONFIG_BT_DEVICE_NAME_MAX <= 17);
+static const uint8_t pilot_keyboard_data[] = {
+    BT_UUID_16_ENCODE(0xfd72), 0x10, 0x01, 0x01,
+    BT_BYTES_LIST_LE16(CONFIG_BT_DIS_PNP_PID), 0x01, 0x01, 0x00
+};
+static const int8_t pilot_tx_dbm = CONFIG_BT_CTLR_TX_PWR_DBM;
+BUILD_ASSERT(sizeof(pilot_keyboard_data) == 10);
 
 /* Only the physical selector arms this window. A restored boot profile and
  * bonded reconnects keep normal advertising. Switching and expiry are
@@ -119,16 +137,39 @@ static int pilot_advertise(void) {
         return bt_le_adv_start(ZMK_ADV_CONN_NAME, zmk_ble_ad, ARRAY_SIZE(zmk_ble_ad), NULL, 0);
     }
     struct bt_le_adv_param param = *ZMK_ADV_CONN_NAME;
-    struct bt_data ad[ARRAY_SIZE(pilot_data)];
-    memcpy(ad, pilot_data, sizeof(ad));
+    struct bt_data ad[ARRAY_SIZE(pilot_data)+1];
+    struct bt_data sd[3];
+    char name[CONFIG_BT_DEVICE_NAME_MAX + 1] = {0};
+    size_t ad_n = ARRAY_SIZE(pilot_data), sd_n = 0;
+    memcpy(ad, pilot_data, sizeof(pilot_data));
     static const uint8_t flags = BT_LE_AD_LIMITED | BT_LE_AD_NO_BREDR;
     if (atomic_get(&pilot_limited) && zmk_ble_profile_is_open(PILOT_SLOT)) {
         ad[0].data = &flags;
         ad[2] = pilot_services;
         param.interval_min = 0x0030; /* 30 ms in 0.625 ms units */
         param.interval_max = 0x0050; /* 50 ms */
+        /* Explicit names avoid Zephyr auto-inserting a second name and
+         * rejecting the response. Both legacy blocks are at most 31 bytes.
+         * Use a fixed name snapshot while the controller copies both blocks. */
+        param.options &= ~(BT_LE_ADV_OPT_USE_NAME | BT_LE_ADV_OPT_FORCE_NAME_IN_AD);
+        const char *current = bt_get_name();
+        if (current) strncpy(name, current, sizeof(name)-1);
+        size_t n = strlen(name);
+        if (!n) {
+            memcpy(name, CONFIG_BT_DEVICE_NAME, sizeof(CONFIG_BT_DEVICE_NAME));
+            n = sizeof(CONFIG_BT_DEVICE_NAME) - 1;
+        }
+        if (n <= 12) {
+            ad[ad_n++] = (struct bt_data)BT_DATA(BT_DATA_NAME_COMPLETE, name, n);
+        }
+        sd[sd_n++] = (struct bt_data)BT_DATA(BT_DATA_NAME_COMPLETE, name, n);
+        sd[sd_n++] = (struct bt_data)BT_DATA(BT_DATA_SVC_DATA16, pilot_keyboard_data,
+                                           sizeof(pilot_keyboard_data));
+        if (n <= 14) {
+            sd[sd_n++] = (struct bt_data)BT_DATA(BT_DATA_TX_POWER, &pilot_tx_dbm, 1);
+        }
     }
-    int rc = bt_le_adv_start(&param, ad, ARRAY_SIZE(ad), NULL, 0);
+    int rc = bt_le_adv_start(&param, ad, ad_n, sd_n ? sd : NULL, sd_n);
     atomic_set(&adv_err, rc);
     return rc;
 }

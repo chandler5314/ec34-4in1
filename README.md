@@ -2,21 +2,21 @@
 
 在 EC34 静电容键盘上，用一份 ZMK 固件切换 **USB、普通蓝牙、Logitech Unifying 优联和 Logi Bolt**。适配本项目 EC34 的 E73 nRF52840 主控、原有扫描电路和 UF2 引导程序。保留默认键位和原来的三个蓝牙槽。
 
-> **实验版本。第四版优联已实测启动和输入，长期稳定性待验证。Bolt C548 尚未发现 EC34。** 第四版缩短优联连续掉线后的重试等待，并记录恢复耗时。电脑能收到键盘的限时广播，Bolt 接收器没有上报候选。原厂鼠标的发现对照已通过。详见[实机记录与测试边界](PAIRING.md#实机验收记录)。
+> **第五版测试固件。绿色 Bolt C548 已能发现 EC34，首次配对在六位码前断开，尚不能通过 Bolt 输入。** 本版在第四槽限时发现时增加独立的扫描响应。优联程序与第四版相同，第四版已实测启动和输入，长期稳定性待验证。详见[扫描响应对照与实机记录](PAIRING.md#实机验收记录)。
 
-第四槽未绑定时，短按 Fn + 4 可开启两分钟的限时发现，并广播本机的完整 16 位服务列表。从优联切过来会重启一次，请等重启结束后再短按 Fn + 4 开始测试。优联空闲保活仍在约 14 毫秒发起。立即重试后五秒内，若已恢复的链路再次发送失败，等待从 500 毫秒缩短到 20 毫秒。实际恢复还需要重新搜索和收发确认。用 `ec34diag` 可查看已恢复的中断时长。尚未测量对续航的影响。[测试流程](PAIRING.md#候选版测试流程)
+第四槽未绑定时，短按 Fn + 4 可开启两分钟的限时发现。主广播列出本机的完整 16 位服务列表。主动扫描时，键盘还会返回本机名称与 FD72 服务数据。从优联切过来会重启一次，请等重启结束后再短按 Fn + 4 开始测试。按 Fn + 6 可回到保留的优联连接。用 `ec34diag` 可查看已恢复的优联中断时长。尚未测量对续航的影响。[测试流程](PAIRING.md#候选版测试流程)
 
 ## 下载
 
 | 文件 | 用途 |
 | --- | --- |
-| **[下载四模测试版 ZIP](https://github.com/chandler5314/ec34-4in1/raw/refs/heads/test-bolt-discovery-uni-retry/firmware/EC34-4in1.zip)** | 解压后包含唯一一份可刷固件、中文说明、离线键位图和 Windows 检查工具 |
-| [只下载测试版 UF2](https://github.com/chandler5314/ec34-4in1/raw/refs/heads/test-bolt-discovery-uni-retry/firmware/EC34-4in1.uf2) | 直接复制到 EC34 的 UF2 引导盘 |
+| **[下载四模测试版 ZIP](https://github.com/chandler5314/ec34-4in1/raw/refs/heads/test-bolt-scan-response/firmware/EC34-4in1.zip)** | 解压后包含唯一一份可刷固件、中文说明、离线键位图和 Windows 检查工具 |
+| [只下载测试版 UF2](https://github.com/chandler5314/ec34-4in1/raw/refs/heads/test-bolt-scan-response/firmware/EC34-4in1.uf2) | 直接复制到 EC34 的 UF2 引导盘 |
 | [完整中文指南](firmware/README.md) · [校验信息](firmware/checks.json) | 刷写顺序、配对、状态含义和故障回退 |
 
 这是四模固件的独立仓库。原双模工程保留在 [tako34-config](https://github.com/chandler5314/tako34-config)。请从上表下载四模试刷包。
 
-下载后可用 `Get-FileHash .\EC34-4in1.uf2 -Algorithm SHA256` 核对解压后的 UF2。当前版本文件大小为 1,041,408 字节，SHA-256 为 `57778d09c5d76823fbb754a605b9a74e86b2527086f6947e11ab7b9f57656da9`。
+下载后可用 `Get-FileHash .\EC34-4in1.uf2 -Algorithm SHA256` 核对解压后的 UF2。当前版本文件大小为 1,041,408 字节，SHA-256 为 `f06e350877466270849a712a6164c5f109bbc841e153c3aa71427a86b592aaf5`。
 
 ## 第一次使用
 

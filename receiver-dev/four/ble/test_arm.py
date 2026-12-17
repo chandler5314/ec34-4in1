@@ -78,6 +78,9 @@ def bt_call(uc, addr, size, name):
     elif name == "update_advertising":
         if data["real_advertising"]:
             return
+    elif name == "bt_get_name":
+        result = CONN + 0x900
+        uc.mem_write(result, data.get("device_name", b"SSY34") + b"\0")
     elif name == "bt_le_adv_start":
         slot = bytes(uc.mem_read(symbols["active_profile"], 1))[0]
         data["starts"].append(slot)
@@ -85,18 +88,46 @@ def bt_call(uc, addr, size, name):
         # The physical discovery window lists all 16-bit primary services
         # except GAP/GATT. General advertisements use the original subset.
         opts = int.from_bytes(uc.mem_read(a + 4, 4), "little")
-        assert opts & 0x4000b == 0x4000b
+        limited = data.get("expect_limited", False) and slot == 3
+        assert opts & 0x4000b == (3 if limited else 0x4000b), hex(opts)
         fields = {}
         for i in range(uc.reg_read(UC_ARM_REG_R2)):
             kind, n, ptr = struct.unpack("<BB2xI", uc.mem_read(b + 8*i, 8))
             assert kind not in fields
             fields[kind] = bytes(uc.mem_read(ptr, n))
-        services = bytes.fromhex("12 18 0f 18") + (bytes.fromhex("72 fd") if slot == 3 else b"")
-        limited = data.get("expect_limited", False) and slot == 3
+        rsp = uc.reg_read(UC_ARM_REG_R3)
+        count = int.from_bytes(uc.mem_read(uc.reg_read(UC_ARM_REG_SP), 4), "little")
         if limited:
-            services += bytes.fromhex("0a 18")
+            local = data.get("device_name", b"SSY34") or b"EC34"
+            assert rsp and count == (3 if len(local) <= 14 else 2)
+            blocks = []
+            for i in range(count):
+                kind, size, ptr = struct.unpack("<BB2xI", uc.mem_read(rsp + 8*i, 8))
+                blocks.append((kind, bytes(uc.mem_read(ptr, size))))
+            assert blocks[:2] == [(9, local), (0x16, bytes.fromhex("72 fd 10 01 01 5e 61 01 01 00"))], (blocks, local)
+            if count == 3:
+                assert blocks[2] == (0x0a, b"\0")
+            assert sum(2 + len(payload) for _, payload in blocks) <= 31
+            assert sum(2 + len(v) for v in fields.values()) <= 31
+            if len(local) <= 12:
+                assert list(fields)[-1] == 9 and fields.pop(9) == local
+        else:
+            assert rsp == 0 and count == 0
         list_type = 3 if limited else 2
-        assert fields == {1: bytes([5 if limited else 6]), 0x19: struct.pack("<H", 961), list_type: services}
+        # The original ZMK order is appearance then flags. Slot four always
+        # puts flags first. Guard both AD field and little-endian UUID order.
+        assert list(fields) == ([1, 0x19, list_type] if slot == 3 else [0x19, 1, list_type])
+        assert fields[1] == bytes([5 if limited else 6])
+        assert fields[0x19] == struct.pack("<H", 961)
+        ids = tuple(v for v, in struct.iter_unpack("<H", fields[list_type]))
+        expected = (0x1812, 0x180F, 0xFD72) if slot == 3 else (0x1812, 0x180F)
+        if limited:
+            expected = (0x1812, 0xFD72, 0x180F, 0x180A)
+        assert ids == expected, (slot, limited, ids)
+        # test_gatt_services.py verifies these four against the actual ELF's
+        # primary services excluding GAP and GATT. Only AD type 3 is complete.
+        complete = {0x180A, 0x180F, 0x1812, 0xFD72}
+        assert set(ids) <= complete and (set(ids) == complete) == (list_type == 3)
         intervals = struct.unpack("<II", uc.mem_read(a + 8, 8))
         assert intervals == ((48, 80) if limited else (160, 240)), (slot, intervals)
         assert sum(2 + len(v) for v in fields.values()) + 2 + len(b"SSY34") <= 31
@@ -170,7 +201,7 @@ for function in ("bt_conn_index", "bt_conn_get_dst", "bt_conn_ref", "bt_conn_unr
                  "bt_conn_get_security", "bt_conn_disconnect", "set_profile_address", "update_advertising",
                  "zmk_ble_active_profile_is_connected", "zmk_usb_is_hid_ready", "zmk_usb_hid_send_report",
                  "k_work_reschedule", "bt_conn_get_info", "bt_conn_auth_cb_overlay", "k_work_submit",
-                 "bt_foreach_bond", "settings_save_one", "bt_le_adv_start",
+                 "bt_foreach_bond", "settings_save_one", "bt_le_adv_start", "bt_get_name",
                  "raise_zmk_endpoint_changed", "raise_zmk_ble_active_profile_changed", "bt_le_adv_stop",
                  "z_impl_k_msgq_put", "z_impl_k_msgq_get", "k_work_submit_to_queue",
                  "bt_conn_lookup_addr_le", "bt_conn_set_security", "bt_gatt_notify_cb"):
@@ -500,6 +531,11 @@ data["expect_limited"] = True
 assert call("apply_ble", 4) == 0
 assert call("ec34_bolt_arm", 1) == 1
 assert call("apply_ble", 4) == 0
+for name in [b"EC34",b"",b"A"*12,b"B"*13,b"C"*14,b"D"*15,b"E"*16]:
+    data["device_name"] = name
+    assert call("apply_ble", 4) == 0
+data.pop("device_name")
+print("PASS: own DIS product and dynamic local name in FD72 scan response, two legacy budgets and power field")
 data.update(expect_limited=False, stop_error=-5)
 assert call("ec34_bolt_expire") == (1 << 32) - 5
 assert read("pilot_limited") and read("adv_err")
@@ -516,5 +552,6 @@ assert call("ec34_bolt_expire") == 0
 assert before == (data["stops"], len(data["starts"]))
 cpu.mem_write(symbols["profiles"] + 3 * 22, b"EC34 FD72".ljust(15, b"\0") + peer)
 assert call("ec34_bolt_arm", 1) == 0 and not read("pilot_limited")
+print("PASS: limited UUID order HID/FD72/BAS/DIS, unchanged general and ordinary advertisements")
 print("PASS: explicit limited discovery, expiry, retry, ordinary and bonded profile guards")
 print("No device or RF test performed")

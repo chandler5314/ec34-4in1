@@ -29,7 +29,7 @@ ZHLHZHU 的[迁移记录](https://github.com/ZHLHZHU/nrf52-unifying/blob/f2da1b2
 - [SpareDongle](https://github.com/valeronm/spare-dongle/blob/main/docs/bolt.md)开发自制接收器，报告实测对象为 MX Master 3S 鼠标，明确标记 Bolt 键盘未测试。
 - [kolezka 的接收器研究](https://github.com/kolezka/logi-bolt-receiver/blob/main/docs/mx-keys-mini-hardware.md)用 ESP32-S3 与原厂 MX Keys Mini 建立经过认证的蓝牙连接、读取 HID 报告描述符。其记录尚未确认完整 USB 按键输出。
 
-[MX Keys S 的公开蓝牙记录](https://www.reddit.com/r/linuxmint/comments/1oguplj/unable_to_pair_logitech_mx_keys_s_keyboard_in/)同时有 FD72 服务标识和单独的服务广播数据。[BlueZ 文档](https://bluez.readthedocs.io/en/latest/device-api/)将二者列为不同属性。[EC34 的广播代码](receiver-dev/four/ble/pilot.inc)列出 FD72 标识，未发送该服务的额外数据。该记录来自电脑直接扫描键盘，无法确认原厂接收器的筛选规则，也没有说明各字节含义。本版不复制其他设备的标识或广播内容。
+[MX Keys S 的公开蓝牙记录](https://www.reddit.com/r/linuxmint/comments/1oguplj/unable_to_pair_logitech_mx_keys_s_keyboard_in/)同时有 FD72 服务标识和单独的服务数据。[BlueZ 文档](https://bluez.readthedocs.io/en/latest/device-api/)将二者列为不同属性。[EC34 的广播代码](receiver-dev/four/ble/pilot.inc)在第五版中加入了独立的扫描响应。测试使用 EC34 本机名称和产品号，保留原有配对安全等级。
 
 ### 为什么不按 Craft 字样判断连接
 
@@ -89,9 +89,27 @@ EC34 当前只在第四槽广播 FD72。初次配对要求同一连接完成模�
 
 ## 实机验收记录
 
+### 第五版主动扫描与对照
+
+本分支 [UF2](firmware/EC34-4in1.uf2) 的 SHA-256 为 `f06e350877466270849a712a6164c5f109bbc841e153c3aa71427a86b592aaf5`。已在 EC34 上刷入。优联镜像与第四版逐字节相同。共用的键盘扫描驱动未改动。
+
+**本次发现的差异**　旧版只在广播列出 FD72，传给 Zephyr 的扫描响应长度为零。[Windows 扫描方式说明](https://learn.microsoft.com/en-us/uwp/api/windows.devices.bluetooth.advertisement.bluetoothlescanningmode?view=winrt-26100)指出主动扫描会另外请求扫描响应。[M650 的公开记录](https://devzone.nordicsemi.com/f/nordic-q-a/92078/central-hids-example-can-t-connect-with-ble-hogp-mouse/387961)把名称、FD72 服务数据和发射功率放在扫描响应中。仅按主广播的名称做被动观察会漏掉这一部分。
+
+在本机用 MX Master 3S 的空闲通道复核，Windows 收到 44 份可连接的限时主广播和 44 份扫描响应。主广播使用鼠标外观、HID 和 FD72、短名称及[微软 Swift Pair](https://learn.microsoft.com/en-us/windows-hardware/design/component-guidelines/bluetooth-swift-pair)字段。全部 44 份扫描响应含完整名称、FD72 服务数据和发射功率。原先关于未观察到 16 位服务数据的结论只适用于主广播。
+
+以 [MX Keys Mini](https://github.com/pwr-Solaar/Solaar/issues/1307#issuecomment-952986672)、[MX Keys S](https://www.reddit.com/r/linuxmint/comments/1oguplj/unable_to_pair_logitech_mx_keys_s_keyboard_in/)与 [MX Master 3S](https://github.com/bluez/bluez/issues/752) 的公开记录作对照。UUID 后的八字节中，第 4、5 字节按小端序与产品号吻合。两款键盘第 6、7 字节相同，和鼠标样本不同。最后一个字节随样本变化，含义未确定。该推断无法证明接收器检查哪些字段。
+
+**本版改动**　仅在未绑定的第四槽手动开启限时发现时，主广播把 HID 与 FD72 相邻排列，仍列出电池及设备信息服务。扫描响应返回本机蓝牙名称、使用 EC34 实际产品号的 FD72 数据和本机发射功率。八字节的最后一项试用零。为避免超长，名称超过 12 字节时只在响应里提供，超过 14 字节时省略功率字段。没有加入 Swift Pair 提示，没有替换设备身份，也没有降低配对安全等级。
+
+从优联重启进入第四槽后，第一次读取到 `limited=0`。Windows 收到 30 份普通广播和 29 份空扫描响应，C548 搜索完成、无候选。这一轮可用于验证普通模式保持不变。
+
+**限时发现通过。** 键盘启动完毕后再短按 Fn + 4，串口由 `limited=0` 切为 `limited=1`。Windows 收到 36 份可连接的限时广播，内容均带键盘外观和完整的 HID、FD72、BAS、DIS 列表。另收到 34 份扫描响应，全部具有预期的本机名称、FD72 服务数据和发射功率。同一轮 C548 收到 238 个发现分片，组成 119 组完整的 SSY34 键盘记录，都是同一设备的重复上报。这次没有选择设备，搜索到期结束，临时通知设置已恢复。此次同时改变了服务排列与扫描响应，不能确定两者中哪一项单独就足够。实测说明这只 C548 可以发现仍使用自有名称及产品号的 EC34。
+
+**首次配对尚未通过。** 接收器管理接口在另外一次搜索中连续三次确认 SSY34 是使用键盘验证码的候选，正常选择空位后接收器接受了配对请求。状态先是阶段 0、错误 0，随后为阶段 2、错误 2。键盘 `links` 从 1 增为 2，断开原因 19，`mode_reads=0 mode_writes=0 mode_err=0 accept=0 reject=0 waiting=0 bond=0`。整个过程没有显示验证码。接收器仍只有原来的 MX Master 3S，原槽恢复应答。这些计数不覆盖所有蓝牙 GATT、SMP 和链路层事件，不能据此认定具体缺哪项服务。对照 [Solaar 设备选择流程](https://github.com/pwr-Solaar/Solaar/blob/master/lib/solaar/cli/pair.py)和[接收器通知处理](https://github.com/pwr-Solaar/Solaar/blob/master/lib/logitech_receiver/notifications.py)。
+
 ### 第四版连续掉线恢复
 
-本分支 [UF2](firmware/EC34-4in1.uf2) 的 SHA-256 为 `57778d09c5d76823fbb754a605b9a74e86b2527086f6947e11ab7b9f57656da9`。USB、普通蓝牙和 Bolt 的镜像保持不变，C548 仍未发现键盘。只调整了优联的恢复策略与诊断。
+[第四版 UF2](https://github.com/chandler5314/ec34-4in1/raw/522e14295b561798699a017563371b2ca11f2662/firmware/EC34-4in1.uf2) 的 SHA-256 为 `57778d09c5d76823fbb754a605b9a74e86b2527086f6947e11ab7b9f57656da9`。USB、普通蓝牙和 Bolt 的镜像与第三版相同，C548 仍未发现键盘。第四版只调整了优联的恢复策略与诊断。
 
 首次在线发射失败后可立即重试，五秒内至多一次。若期间已恢复在线又发射失败，第四版等待 20 毫秒再试，第三版会等待 500 毫秒。首次搜索失败、后续搜索失败或上线前的全松开报告失败仍会等待 500 毫秒。离线期间不补发旧按键。ARM 离线测试覆盖两种等待、五秒边界、计时回绕、切模式和累计封顶。实际耗时包含搜索与发送，可能远超 20 毫秒。
 

@@ -17,6 +17,8 @@ PASS: keyboard and consumer queues enforce per-slot levels, preserve original ta
 PASS: real mode selector, auto fallback, temporary inhibit, USB restoration and occupied-slot rollback
 PASS: Fn+4 retries advertising, failed switches roll back, ordinary slots persist before reset
 PASS: linked advertising fields, 31-byte budget, keyboard appearance, FD72 only on slot four
+PASS: own DIS product and dynamic local name in FD72 scan response, two legacy budgets and power field
+PASS: limited UUID order HID/FD72/BAS/DIS, unchanged general and ordinary advertisements
 PASS: explicit limited discovery, expiry, retry, ordinary and bonded profile guards
 No device or RF test performed
 
