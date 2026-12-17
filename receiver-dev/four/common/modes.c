@@ -22,6 +22,8 @@ int ec34_output_override(void) { return (int)atomic_get(&route); }
 #include <zmk/ble.h>
 #include <zmk/endpoints.h>
 extern bool ec34_pairing_busy(void);
+extern bool ec34_bolt_arm(bool enable);
+extern int ec34_bolt_expire(void);
 extern void ec34_refresh_endpoint(void);
 static uint8_t ordinary_slot;
 static atomic_t ble_loaded;
@@ -135,12 +137,34 @@ static void mode_worker(void *a,void *b,void *c) {
     }
 #endif
     initialize_mode();
+#if defined(CONFIG_ZMK_BLE)
+    k_timepoint_t deadline = sys_timepoint_calc(K_FOREVER);
+#endif
     for (;;) {
         uint32_t mode;
-        if (!k_msgq_get(&change_queue,&mode,K_FOREVER)) {
-            atomic_set(&last_rc,apply_request(mode));
-            atomic_clear(&switching);
+#if defined(CONFIG_ZMK_BLE)
+        /* Keep a single owner for slot changes and advertising expiry.
+         * A rejected request must not extend the discovery deadline. */
+        if (k_msgq_get(&change_queue,&mode,sys_timepoint_timeout(deadline))) {
+            int rc = ec34_bolt_expire();
+            deadline = sys_timepoint_calc(rc ? K_SECONDS(1) : K_FOREVER);
+            continue;
         }
+        bool previous = mode == EC34_BOLT && ec34_bolt_arm(true);
+        int rc = apply_request(mode);
+        if (rc) {
+            if (mode == EC34_BOLT) ec34_bolt_arm(previous);
+        } else {
+            bool limited = mode == EC34_BOLT && zmk_ble_profile_is_open(3);
+            if (!limited) ec34_bolt_arm(false);
+            deadline = sys_timepoint_calc(limited ? K_SECONDS(120) : K_FOREVER);
+        }
+#else
+        if (k_msgq_get(&change_queue,&mode,K_FOREVER)) continue;
+        int rc = apply_request(mode);
+#endif
+        atomic_set(&last_rc,rc);
+        atomic_clear(&switching);
     }
 }
 K_THREAD_DEFINE(ec34_selector_thread,3072,mode_worker,NULL,NULL,NULL,6,0,0);

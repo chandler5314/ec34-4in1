@@ -29,9 +29,23 @@ $eol = [Environment]::NewLine
 $frame = ($bolt -join $eol) + $eol
 Test-Ec34Frame Bolt ("uart:~> bolt" + $eol + $detail + $eol + $frame) (@($detail) + $bolt)
 Test-Ec34Frame Bolt $frame $bolt
+$limited = @($bolt[0] + ' limited=1') + $bolt[1..2]
+Test-Ec34Frame Bolt (($limited -join $eol) + $eol) $limited
+Test-Ec34Frame Bolt ((($limited -join $eol) + $eol).Replace('limited=1','limited=9')) @()
 Test-Ec34Frame Bolt ($detail + ' unexpected' + $eol + $frame) $bolt
 Test-Ec34Frame Bolt ($detail + $eol + $frame.TrimEnd()) @()
 Test-Ec34Frame Bolt ($frame.Replace('mode_writes=0', 'unknown=0')) @()
 Test-Ec34Frame Unifying (($uni -join $eol) + $eol) $uni
+$diag = @(
+    'EC34D/1 uptime_ms=4294967294 sessions=3 losses=2 recoveries=2 fast=1 offline=0'
+    'EC34D/1 last_ms=7249 cause=tick rc=5'
+)
+$diagFrame = ($diag -join $eol) + $eol
+Test-Ec34Frame Diagnostics $diagFrame $diag
+Test-Ec34Frame Diagnostics ($diagFrame.TrimEnd()) @()
+Test-Ec34Frame Diagnostics ($diagFrame.Replace('cause=tick','cause=invalid')) @()
+Test-Ec34Frame Diagnostics ($diagFrame.Replace('losses=2','losses=-2')) @()
+Test-Ec34Frame Diagnostics ($diagFrame.Replace('offline=0','offline=0 bad')) @()
+Test-Ec34Frame Diagnostics (($uni -join $eol) + $eol) @()
 Test-Ec34Frame Four ($general + $eol) @($general)
-'PASS: Bolt v1/v2, incomplete frames, strict filtering, Unifying and four-mode status'
+'PASS: Bolt v1/v2, incomplete frames, strict filtering, Unifying, diagnostics and four-mode status'

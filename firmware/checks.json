@@ -1,23 +1,23 @@
 {
   "file": "EC34-4in1.uf2",
-  "sha256": "6227475c359b9826435ac0f1bb71e40e9f203de826c1d80d45e1456c67d0d406",
-  "bytes": 1038336,
-  "blocks": 2028,
+  "sha256": "1ca38819817a03b83af06bf0639ab8cfc0d1bdcf3208968acbcb1f6f0e4cfd7a",
+  "bytes": 1039872,
+  "blocks": 2031,
   "flash_start": "0x26000",
-  "flash_end_exclusive": "0xa4c00",
+  "flash_end_exclusive": "0xa4f00",
   "family": "0xada52840",
   "mode_journal": "[0xe8000,0xea000)",
   "zmk_storage": "[0xec000,0xf4000)",
   "ble": {
     "offset": "0x28000",
-    "size": 211900,
-    "sha256": "d137bbb1b4f8923e7152cc7cff0deaf74221e9f82e18dc6826220049c6f05e4a",
+    "size": 212280,
+    "sha256": "d071e49107bfab7549b800a891a4017509bf35a1548fdee1e13261e5835791f2",
     "scanner_sha256": "8894d881c25b0eaa10028283f1aae33587bebe1d1e2b860947b984a2be0f6ee5"
   },
   "unifying": {
     "offset": "0x90000",
-    "size": 84832,
-    "sha256": "4042a07fa4ffde04a1f48f30803e60a2d21a21cf52d1ab178fac2ba6a2ea3854",
+    "size": 85636,
+    "sha256": "770b01259f9497bea861e765727cef3748d4b92af2e4427482c965d523bc6241",
     "scanner_sha256": "8894d881c25b0eaa10028283f1aae33587bebe1d1e2b860947b984a2be0f6ee5"
   },
   "boot_selector_simulated": true,

@@ -32,6 +32,12 @@ static atomic_t command, phase, has_pair, forced, last_error, drops, reports, ov
 static atomic_t attempts, pair_result, online_since;
 static atomic_t progress;
 static atomic_t park_requested, parked;
+/* Per-boot link counters only. No report contents, peer IDs or credentials. */
+enum loss_cause { LOSS_NONE, LOSS_REPORT, LOSS_TICK, LOSS_OVERFLOW, LOSS_RADIO };
+static const char *const loss_names[] = {"none", "report", "tick", "overflow", "radio"};
+static atomic_t uni_sessions, uni_losses, uni_recoveries, uni_fast, uni_offline;
+static atomic_t uni_loss_at, uni_loss_cause, uni_loss_rc;
+#define FAST_RETRY_INTERVAL_MS 5000U
 /* Only the highest verified pairing milestone, with no peer identifiers. */
 void ec34_pair_progress(int stage) {
     if (stage > atomic_get(&progress)) atomic_set(&progress, stage);
@@ -55,6 +61,7 @@ static void indicate(struct k_work *work) {
 struct frame {
     uint8_t keys[UNIFYING_KEYS_LEN], mods;
     bool consumer;
+    uint32_t session;
 };
 K_MSGQ_DEFINE(events, sizeof(struct frame), 32, 4);
 
@@ -106,7 +113,12 @@ static void switch_output(int s) {
     atomic_set(&phase, s);
 }
 int __wrap_zmk_endpoint_send_report(uint16_t page) {
+    /* The listener can be preempted between observing ONLINE and queueing.
+     * A subsequent connection must never replay that session's input. */
+    uint32_t session = (uint32_t)atomic_get(&uni_sessions);
     int s = atomic_get(&phase);
+    if (s != ONLINE && !is_usb_path(s) && (page == HID_USAGE_KEY || page == HID_USAGE_CONSUMER))
+        atomic_inc(&uni_offline);
     if (atomic_get(&wait_release)) {
         if (!all_up()) return 0;
         atomic_clear(&wait_release);
@@ -115,7 +127,7 @@ int __wrap_zmk_endpoint_send_report(uint16_t page) {
         return __real_zmk_endpoint_send_report(page);
     }
     if (s != ONLINE || atomic_get(&overrun)) return 0;
-    struct frame report = {0};
+    struct frame report = {.session = session};
     if (page == HID_USAGE_KEY) {
         const struct zmk_hid_keyboard_report *k = __real_zmk_hid_get_keyboard_report();
         memcpy(report.keys, k->body.keys, sizeof(report.keys));
@@ -305,7 +317,7 @@ static int release_keys(void) {
     if (!rc && media_down) rc = send_frame((struct frame){.consumer = true});
     return rc;
 }
-static int run_session(void) {
+static int run_session(bool *recovering, enum loss_cause *cause) {
     atomic_set(&phase, SEARCHING);
     int rc = prepare(false);
     if (rc) return rc;
@@ -317,6 +329,11 @@ static int run_session(void) {
     if (rc) return rc;
     atomic_clear(&last_error);
     atomic_set(&online_since, k_uptime_get_32());
+    uint32_t session = (uint32_t)atomic_inc(&uni_sessions) + 1U;
+    if (*recovering) {
+        atomic_inc(&uni_recoveries);
+        *recovering = false;
+    }
     switch_output(ONLINE);
     unsigned failures = 0;
     while (!atomic_get(&command) && !usb_preferred()) {
@@ -324,20 +341,21 @@ static int run_session(void) {
         if (atomic_get(&overrun)) {
             k_msgq_purge(&events);
             rc = release_keys();
-            if (rc) return rc;
+            if (rc) { *cause = LOSS_OVERFLOW; return rc; }
             atomic_clear(&overrun);
         }
         int32_t idle = (int32_t)(link_state.next_transmit - k_uptime_get_32());
         if (k_msgq_get(&events, &next, K_MSEC(CLAMP(idle, 1, 10))) == 0) {
-            if (atomic_get(&command) || usb_preferred() || atomic_get(&overrun)) continue;
+            if (next.session != session || atomic_get(&command) || usb_preferred() ||
+                atomic_get(&overrun)) continue;
             rc = send_frame(next);
-            if (rc) return rc;
+            if (rc) { *cause = LOSS_REPORT; return rc; }
             atomic_inc(&reports);
             failures = 0;
         }
         rc = unifying_tick(&link_state);
         if (!ec34_radio_ok()) return -EIO;
-        if (rc && ++failures >= 5) return rc;
+        if (rc && ++failures >= 5) { *cause = LOSS_TICK; return rc; }
         if (!rc) failures = 0;
     }
     atomic_set(&phase, SEARCHING);
@@ -370,8 +388,11 @@ static void worker(void *a, void *b, void *c) {
     atomic_set(&has_pair, !rc);
     /* USB CDC stays available. USB HID is deliberately muted in this mode. */
     atomic_set(&forced,1);
+    bool recovering = false, used_fast = false;
+    uint32_t last_fast = 0;
     for (;;) {
         int action = atomic_set(&command, NO_COMMAND);
+        if (action != NO_COMMAND || usb_preferred()) recovering = false;
         if (atomic_get(&park_requested)) {
             reset_link();
             ec34_radio_idle();
@@ -396,10 +417,31 @@ static void worker(void *a, void *b, void *c) {
             continue;
         }
         leave_usb();
-        rc = run_session();
-        atomic_set(&phase, RETRY);
+        enum loss_cause cause = LOSS_NONE;
+        rc = run_session(&recovering, &cause);
+        bool was_online = atomic_set(&phase, RETRY) == ONLINE;
         reset_link();
-        if (rc < 0 || !ec34_radio_ok()) { fail_closed(rc < 0 ? rc : -EIO); return; }
+        bool healthy = ec34_radio_ok();
+        if (!healthy && rc >= 0) rc = -EIO;
+        if (was_online && rc && !atomic_get(&command) && !usb_preferred()) {
+            uint32_t now = k_uptime_get_32();
+            atomic_set(&uni_loss_at, now);
+            atomic_set(&uni_loss_cause, healthy ? cause : LOSS_RADIO);
+            atomic_set(&uni_loss_rc, rc);
+            atomic_inc(&uni_losses);
+            recovering = true;
+            /* Skip one sleep only after losing an established radio link.
+             * A failed search never gets a fast retry, even after cooldown. */
+            if (rc == UNIFYING_TRANSMIT_ERROR &&
+                (!used_fast || now - last_fast >= FAST_RETRY_INTERVAL_MS)) {
+                atomic_set(&last_error, rc);
+                atomic_inc(&uni_fast);
+                last_fast = now;
+                used_fast = true;
+                continue;
+            }
+        }
+        if (rc < 0) { fail_closed(rc); return; }
         if (rc && !atomic_get(&command) && !usb_preferred()) {
             atomic_set(&last_error, rc);
             /* No pending PTX work during backoff. Drop our HFCLK reference
@@ -424,3 +466,19 @@ static int status_cmd(const struct shell *sh, size_t argc, char **argv) {
     return 0;
 }
 SHELL_CMD_REGISTER(ec34u, NULL, "EC34 Unifying read-only status", status_cmd);
+
+static int diag_cmd(const struct shell *sh, size_t argc, char **argv) {
+    ARG_UNUSED(argc); ARG_UNUSED(argv);
+    /* Preserve the latest unexpected online loss through subsequent failed
+     * searches and recovery. ec34u still reports the current error. */
+    unsigned when = (unsigned)atomic_get(&uni_loss_at);
+    int cause = atomic_get(&uni_loss_cause);
+    int rc = atomic_get(&uni_loss_rc);
+    shell_print(sh, "EC34D/1 uptime_ms=%u sessions=%u losses=%u recoveries=%u fast=%u offline=%u",
+                (unsigned)k_uptime_get_32(), (unsigned)atomic_get(&uni_sessions),
+                (unsigned)atomic_get(&uni_losses), (unsigned)atomic_get(&uni_recoveries),
+                (unsigned)atomic_get(&uni_fast), (unsigned)atomic_get(&uni_offline));
+    shell_print(sh, "EC34D/1 last_ms=%u cause=%s rc=%d", when, loss_names[cause], rc);
+    return 0;
+}
+SHELL_CMD_REGISTER(ec34diag, NULL, "EC34 Unifying read-only link diagnostics", diag_cmd);

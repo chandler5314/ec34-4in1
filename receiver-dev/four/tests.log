@@ -17,6 +17,7 @@ PASS: keyboard and consumer queues enforce per-slot levels, preserve original ta
 PASS: real mode selector, auto fallback, temporary inhibit, USB restoration and occupied-slot rollback
 PASS: Fn+4 retries advertising, failed switches roll back, ordinary slots persist before reset
 PASS: linked advertising fields, 31-byte budget, keyboard appearance, FD72 only on slot four
+PASS: explicit limited discovery, expiry, retry, ordinary and bonded profile guards
 No device or RF test performed
 
 ### uni/test_arm.py
@@ -28,6 +29,10 @@ PASS pairing timeout keeps previous slot and reconnects only if already bound
 PASS failed first pairing save never starts a session
 PASS simulated successful association, pre-reserve, online, key-up, pause
 PASS battery and wired reconnect, HF clock released during backoff, counter discipline
+PASS immediate retry after online loss, stale frames rejected, read-only ec34diag output
+PASS five failed keepalives, one immediate retry then 500 ms sleeps, retained original loss
+PASS 5 s fast-retry rate limit, including 32-bit uptime wrap
+PASS unhealthy radio remains fail-closed, no accelerated retry
 PASS failed counter reservation disables wireless transmission
 All checks use emulated CPU and transport stubs, no receiver is involved.
 PASS real device-side library in ARM image: synthetic replies, checksums, wake, encrypted releases, balanced allocations
@@ -53,6 +58,7 @@ PASS ARM journal: 0xe8000..0xea000 only, 769 changes, 3 page switches
 ### test_switch.py
 PASS: linked Fn bindings, read-only status, idle, held keys and queue guards
 PASS: delayed BLE / USB fallback, profile changes, slot conflicts and flash rollback
+PASS: 120 s discovery, refresh, expiry, slot guards, failed requests and 1 s retries
 PASS: Unifying park, failed save, resume and successful retry
 PASS: 6 round trips via simulated warm reset, no hardware or radio
 

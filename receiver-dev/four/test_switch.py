@@ -15,6 +15,7 @@ KEYS, MEDIA, INVALID = RAM + 0x31000, RAM + 0x31100, RAM + 0x31200
 FN = {AUTO: 18, BOLT: 21, UNI: 23, 1: 25, 2: 26, 3: 27, USB: 32}
 EBUSY, TIMEOUT = -16, -116
 TICKS = 32768
+FOREVER = (1 << 64) - 1
 
 
 class Switch(Journal):
@@ -24,7 +25,8 @@ class Switch(Journal):
         mocks = ["z_impl_k_sleep", "z_impl_k_msgq_put", "z_impl_k_msgq_get",
                  "sys_reboot", "zmk_usb_is_hid_ready", "shell_fprintf_normal"]
         if self.ble:
-            mocks += ["zmk_hid_get_keyboard_report", "zmk_hid_get_consumer_report",
+            mocks += ["sys_clock_tick_get", "bt_le_adv_start", "bt_le_adv_stop",
+                      "zmk_hid_get_keyboard_report", "zmk_hid_get_consumer_report",
                       "zmk_ble_prof_select", "zmk_ble_active_profile_index",
                       "ec34_refresh_endpoint", "ec34_pairing_busy", "zmk_endpoint_get_selected"]
         else:
@@ -47,6 +49,12 @@ class Switch(Journal):
     def start(self, contents=b"", slot=0, delayed=False):
         self.reboot(contents)
         self.slot = slot
+        # Begin close to a low-word wrap to exercise the actual 64-bit
+        # sys_timepoint_calc/timeout routines in the linked Zephyr kernel.
+        self.now = (1 << 32) - 4 * TICKS
+        self.sleeping, self.wake_at = False, None
+        self.radio = []
+        self.start_error = self.stop_error = 0
         self.queued = self.target = None
         self.queue_error = self.busy = self.busy_during_drain = False
         self.usb = self.held = self.parked = self.reset = False
@@ -76,6 +84,15 @@ class Switch(Journal):
         assert not self.opened and self.queued is None
         if self.blocked:
             assert self.read("switching") == 0
+
+    def advance(self, ticks):
+        """Advance a blocked worker, expiring only the pending relative wait."""
+        assert ticks >= 0 and self.sleeping and self.queued is None
+        before = bytes(self.flash), list(self.trace)
+        self.now += ticks
+        if self.wake_at is not None and self.now >= self.wake_at:
+            self.resume()
+        assert (bytes(self.flash), self.trace) == before
 
     def client(self, name, arg=0):
         """Run the input handler on another stack without losing the sleeping worker."""
@@ -130,7 +147,17 @@ class Switch(Journal):
     def mock(self, cpu, addr, size, name):
         a, b, c, d = (cpu.reg_read(reg) for reg in REGS)
         result = 0
-        if name == "z_impl_k_sleep":
+        if name == "sys_clock_tick_get":
+            result = self.now
+            cpu.reg_write(REGS[1], self.now >> 32)
+        elif name == "bt_le_adv_stop":
+            self.radio.append("stop")
+            result = self.stop_error
+        elif name == "bt_le_adv_start":
+            assert self.slot == 3 and not self.read("pilot_limited")
+            self.radio.append("start")
+            result = self.start_error
+        elif name == "z_impl_k_sleep":
             if self.delayed and self.read("last_rc") == TIMEOUT:
                 assert self.read("route") == 1 and self.read("current_mode") == USB
                 assert not self.read("ready") and not self.trace
@@ -155,13 +182,22 @@ class Switch(Journal):
             else:
                 self.queued, = struct.unpack("<I", cpu.mem_read(b, 4))
         elif name == "z_impl_k_msgq_get":
-            assert a == self.sym["change_queue"] and c == d == MASK
-            if self.queued is None:
+            assert a == self.sym["change_queue"]
+            wait = c | (d << 32)
+            assert self.ble or wait == FOREVER
+            if not self.sleeping:
+                self.wake_at = None if wait == FOREVER else self.now + wait
+            self.sleeping = False
+            if self.queued is not None:
+                cpu.mem_write(b, struct.pack("<I", self.queued))
+                self.queued = None
+            elif self.wake_at is not None and self.now >= self.wake_at:
+                result = -11  # -EAGAIN, queue wait timed out
+            else:
+                self.sleeping = True
                 self.blocked = True
                 cpu.emu_stop()
                 return
-            cpu.mem_write(b, struct.pack("<I", self.queued))
-            self.queued = None
         elif name == "sys_reboot":
             assert a == 0 and not self.opened and (self.target == UNI) == self.ble
             self.events.append("reset")
@@ -180,6 +216,10 @@ class Switch(Journal):
             result = self.select_error
             if not result:
                 self.slot = a
+                # Preserve the profile and open-advertiser state for the
+                # real ec34_bolt_expire() and update_advertising() routines.
+                cpu.mem_write(self.sym["active_profile"], bytes([a]))
+                cpu.mem_write(self.sym["advertising_status"], bytes([2 if a == 3 else 0]))
         elif name == "ec34_refresh_endpoint":
             self.events.append(("route", self.read("route")))
         elif name == "ec34_pairing_busy":
@@ -273,6 +313,78 @@ def test_local_and_rollback(ble):
         assert ble.slot == 3
 
 
+def test_limited_window(ble):
+    window = 120 * TICKS
+    ble.start(record(1, BOLT))
+    assert ble.slot == 3 and not ble.read("pilot_limited") and ble.wake_at is None
+    ble.advance(window + 1)
+    assert not ble.radio
+    ble.select(BOLT)
+    assert ble.read("pilot_limited") and ble.wake_at == ble.now + window
+    ble.advance(90 * TICKS)
+    ble.select(BOLT)
+    refreshed = ble.now + window
+    assert ble.wake_at == refreshed and not ble.trace
+    ble.advance(60 * TICKS)  # The original deadline has passed.
+    assert not ble.radio and ble.read("pilot_limited")
+    ble.busy = True
+    ble.select(BOLT, EBUSY)
+    ble.busy = False
+    assert ble.wake_at == refreshed and ble.read("pilot_limited")
+    ble.advance(60 * TICKS - 1)
+    assert not ble.radio and ble.read("pilot_limited")
+    ble.advance(1)
+    assert ble.radio == ["stop", "start"] and ble.wake_at is None
+    assert not ble.read("pilot_limited") and not ble.read("adv_err")
+    assert ble.slot == 3 and ble.read("current_mode") == BOLT and ble.read("route") == 2
+
+    ble.start()
+    ble.select(BOLT, EIO, fault="write")
+    assert not ble.read("pilot_limited") and ble.wake_at is None
+    ble.select(BOLT)
+    deadline = ble.wake_at
+    ble.advance(7 * TICKS)
+    ble.select(2, EIO, fault="write")
+    assert ble.slot == 3 and ble.wake_at == deadline and ble.read("pilot_limited")
+    ble.select(2)
+    assert ble.slot == 1 and ble.wake_at is None and not ble.read("pilot_limited")
+    ble.advance(2 * window)
+    assert not ble.radio
+    # An occupied profile never requests the limited window. Selection
+    # policy itself is covered by ble/test_arm.py, not this profile stub.
+    ble.cpu.mem_write(ble.sym["profiles"] + 3 * 22, b"EC34 FD72".ljust(15, b"\0")
+                      + bytes([1, 1, 2, 3, 4, 5, 0xc4]))
+    ble.select(BOLT)
+    assert ble.wake_at is None and not ble.read("pilot_limited")
+    ble.advance(window)
+    assert not ble.radio
+
+    ble.start()
+    ble.select(BOLT)
+    ble.stop_error = EIO
+    ble.advance(window)
+    assert ble.radio == ["stop"] and ble.read("adv_err") == EIO
+    assert ble.read("pilot_limited") and ble.wake_at == ble.now + TICKS
+    ble.stop_error, ble.start_error = 0, -12
+    ble.advance(TICKS - 1)
+    assert ble.radio == ["stop"]
+    ble.advance(1)
+    assert ble.radio == ["stop", "stop", "start"] and ble.read("adv_err") == -12
+    assert not ble.read("pilot_limited") and ble.wake_at == ble.now + TICKS
+    ble.start_error = 0
+    ble.advance(TICKS)
+    assert ble.radio == ["stop", "stop", "start", "start"]
+    assert ble.wake_at is None and not ble.read("adv_err") and ble.slot == 3
+    ble.radio.clear()
+    ble.select(BOLT)
+    ble.stop_error = EIO
+    ble.advance(window)
+    ble.select(USB)
+    assert ble.wake_at is None and not ble.read("pilot_limited")
+    ble.advance(2 * TICKS)
+    assert ble.radio == ["stop"] and ble.read("current_mode") == USB
+
+
 def test_uni_recovery(uni):
     uni.start(record(1, UNI))
     uni.park_error = TIMEOUT
@@ -315,6 +427,8 @@ if __name__ == "__main__":
     print("PASS: linked Fn bindings, read-only status, idle, held keys and queue guards")
     test_local_and_rollback(ble)
     print("PASS: delayed BLE / USB fallback, profile changes, slot conflicts and flash rollback")
+    test_limited_window(ble)
+    print("PASS: 120 s discovery, refresh, expiry, slot guards, failed requests and 1 s retries")
     test_uni_recovery(uni)
     print("PASS: Unifying park, failed save, resume and successful retry")
     test_round_trips(ble, uni)

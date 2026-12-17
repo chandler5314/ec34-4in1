@@ -91,8 +91,11 @@ def bt_call(uc, addr, size, name):
             assert kind not in fields
             fields[kind] = bytes(uc.mem_read(ptr, n))
         services = bytes.fromhex("12 18 0f 18") + (bytes.fromhex("72 fd") if slot == 3 else b"")
-        assert fields == {1: bytes([6]), 0x19: struct.pack("<H", 961), 2: services}
-        assert sum(2 + len(v) for v in fields.values()) + 2 + len(b"EC34") <= 31
+        limited = data.get("expect_limited", False) and slot == 3
+        assert fields == {1: bytes([5 if limited else 6]), 0x19: struct.pack("<H", 961), 2: services}
+        intervals = struct.unpack("<II", uc.mem_read(a + 8, 8))
+        assert intervals == ((48, 80) if limited else (160, 240)), (slot, intervals)
+        assert sum(2 + len(v) for v in fields.values()) + 2 + len(b"SSY34") <= 31
         result = data["start_error"]
         data["start_error"] = 0
     elif name == "bt_le_adv_stop":
@@ -486,4 +489,28 @@ assert call("apply_ble", 4) == 0 and data["starts"][-1] == 3
 assert not read("adv_err") and data["saved_slots"] == [1]
 print("PASS: Fn+4 retries advertising, failed switches roll back, ordinary slots persist before reset")
 print("PASS: linked advertising fields, 31-byte budget, keyboard appearance, FD72 only on slot four")
+# This directly exercises the selector's arm and expiry calls. The emulated
+# controller does not advance the Zephyr scheduler or measure RF timing.
+assert call("ec34_bolt_arm", 1) == 0
+data["expect_limited"] = True
+assert call("apply_ble", 4) == 0
+assert call("ec34_bolt_arm", 1) == 1
+assert call("apply_ble", 4) == 0
+data.update(expect_limited=False, stop_error=-5)
+assert call("ec34_bolt_expire") == (1 << 32) - 5
+assert read("pilot_limited") and read("adv_err")
+data.update(stop_error=0, start_error=-12)
+assert call("ec34_bolt_expire") == (1 << 32) - 12
+assert not read("pilot_limited")
+before = data["stops"]
+assert call("ec34_bolt_expire") == 0 and not read("adv_err")
+assert data["stops"] == before and data["starts"][-1] == 3
+assert call("ec34_bolt_arm", 1) == 0
+assert call("apply_ble", 2) == 0
+before = (data["stops"], len(data["starts"]))
+assert call("ec34_bolt_expire") == 0
+assert before == (data["stops"], len(data["starts"]))
+cpu.mem_write(symbols["profiles"] + 3 * 22, b"EC34 FD72".ljust(15, b"\0") + peer)
+assert call("ec34_bolt_arm", 1) == 0 and not read("pilot_limited")
+print("PASS: explicit limited discovery, expiry, retry, ordinary and bonded profile guards")
 print("No device or RF test performed")

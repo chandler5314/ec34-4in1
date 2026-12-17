@@ -9,11 +9,13 @@ List matching USB CDC ports, or read EC34 keyboard status on one chosen port.
 .EXAMPLE
 .\read-status.ps1 -Mode Unifying -Port COM7 -Count 3
 .EXAMPLE
+.\read-status.ps1 -Mode Diagnostics -Port COM7
+.EXAMPLE
 .\read-status.ps1 -Mode Bolt -Port COM8
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('Unifying', 'Bolt', 'Four')] [string] $Mode,
+    [ValidateSet('Unifying', 'Bolt', 'Four', 'Diagnostics')] [string] $Mode,
     [ValidatePattern('\ACOM[1-9][0-9]{0,4}\z')] [string] $Port,
     [ValidateRange(1, 30)] [int] $Count = 1,
     [switch] $List
@@ -44,9 +46,15 @@ function ConvertFrom-Ec34Status {
             "^EC34U/1 state=(boot|usb|unpaired|pair|connect|online|retry|fault) saved=[01] usb=[01] force=[01] err=$num pair_rc=$num attempts=$num$"
             "^EC34U/1 stage=$num radio=[01] acks=[0-9]{1,10} reports=$num overflow=$num$"
         )
+    } elseif ($Mode -eq 'Diagnostics') {
+        $countPattern = '[0-9]{1,10}'
+        $patterns = @(
+            "^EC34D/1 uptime_ms=$countPattern sessions=$countPattern losses=$countPattern recoveries=$countPattern fast=$countPattern offline=$countPattern$"
+            "^EC34D/1 last_ms=$countPattern cause=(none|report|tick|overflow|radio) rc=$num$"
+        )
     } elseif ($Mode -eq 'Bolt') {
         $patterns = @(
-            "^slot=[0-9]{1,2} slot4=(free|bound|occupied) fd72_adv=[01] links=$num mode_writes=$num mode_live=[01]$"
+            "^slot=[0-9]{1,2} slot4=(free|bound|occupied) fd72_adv=[01] links=$num mode_writes=$num mode_live=[01]( limited=[01])?$"
             "^accept=$num reject=$num waiting=$num complete=$num failed=$num last_level=$num sec_err=$num drop=$num$"
             "^online=[01] level=$num hid_ccc=[01] route4=[01] ready=[01] queued=$num$"
         )
@@ -88,7 +96,7 @@ if ($List -or !$Port) {
     }
     return
 }
-if (!$Mode) { throw 'Select -Mode Four, -Mode Unifying or -Mode Bolt with -Port.' }
+if (!$Mode) { throw 'Select Four, Unifying, Diagnostics or Bolt with -Mode and -Port.' }
 if (@($ports | Where-Object { $_ -eq $Port }).Count -ne 1) {
     throw 'Selected port is not a unique connected 1D50:615E USB CDC port.'
 }
@@ -96,6 +104,7 @@ if (@($ports | Where-Object { $_ -eq $Port }).Count -ne 1) {
 $query = switch ($Mode) {
     'Four'     { "ec34`r" }
     'Unifying' { "ec34u`r" }
+    'Diagnostics' { "ec34diag`r" }
     'Bolt'     { "bolt`r" }
     default    { throw 'Unknown mode.' }
 }

@@ -74,11 +74,50 @@ static const struct bt_data pilot_data[] = {
                   BT_UUID_16_ENCODE(BT_UUID_BAS_VAL), BT_UUID_16_ENCODE(0xfd72)),
 };
 
+/* Only the physical selector arms this window. A restored boot profile and
+ * bonded reconnects keep normal advertising. Switching and expiry are
+ * serialized by the same selector worker. */
+static atomic_t pilot_limited;
+bool ec34_bolt_arm(bool enable) {
+    return atomic_set(&pilot_limited, enable && zmk_ble_profile_is_open(PILOT_SLOT));
+}
+
+int update_advertising(void);
+int ec34_bolt_expire(void) {
+    if (active_profile != PILOT_SLOT || !zmk_ble_profile_is_open(PILOT_SLOT)) {
+        atomic_clear(&pilot_limited);
+        return 0;
+    }
+    /* Restart to restore both the flags and the 100–150 ms interval.
+     * A failed stop is retried, and a failed start retries only the start. */
+    if (atomic_get(&pilot_limited) && advertising_status == ZMK_ADV_CONN) {
+        int rc = bt_le_adv_stop();
+        if (rc) {
+            atomic_set(&adv_err, rc);
+            return rc;
+        }
+        advertising_status = ZMK_ADV_NONE;
+    }
+    atomic_clear(&pilot_limited);
+    int rc = update_advertising();
+    atomic_set(&adv_err, rc);
+    return rc;
+}
+
 static int pilot_advertise(void) {
     if (active_profile != PILOT_SLOT) {
         return bt_le_adv_start(ZMK_ADV_CONN_NAME, zmk_ble_ad, ARRAY_SIZE(zmk_ble_ad), NULL, 0);
     }
-    int rc = bt_le_adv_start(ZMK_ADV_CONN_NAME, pilot_data, ARRAY_SIZE(pilot_data), NULL, 0);
+    struct bt_le_adv_param param = *ZMK_ADV_CONN_NAME;
+    struct bt_data ad[ARRAY_SIZE(pilot_data)];
+    memcpy(ad, pilot_data, sizeof(ad));
+    static const uint8_t flags = BT_LE_AD_LIMITED | BT_LE_AD_NO_BREDR;
+    if (atomic_get(&pilot_limited) && zmk_ble_profile_is_open(PILOT_SLOT)) {
+        ad[0].data = &flags;
+        param.interval_min = 0x0030; /* 30 ms in 0.625 ms units */
+        param.interval_max = 0x0050; /* 50 ms */
+    }
+    int rc = bt_le_adv_start(&param, ad, ARRAY_SIZE(ad), NULL, 0);
     atomic_set(&adv_err, rc);
     return rc;
 }
@@ -147,11 +186,13 @@ static int pilot_status(const struct shell *sh, size_t argc, char **argv) {
     shell_print(sh, "EC34B/2 adv_err=%d save_err=%d mode_reads=%d mode_err=%d cause=%d key_err=%d bond=%d",
                 (int)atomic_get(&adv_err), (int)atomic_get(&profile_err), (int)atomic_get(&mode_reads),
                 (int)atomic_get(&mode_err), (int)atomic_get(&reject_cause), (int)atomic_get(&key_err), bonded);
-    shell_print(sh, "slot=%d slot4=%s fd72_adv=%d links=%d mode_writes=%d mode_live=%d",
+    shell_print(sh, "slot=%d slot4=%s fd72_adv=%d links=%d mode_writes=%d mode_live=%d limited=%d",
                 active_profile + 1, zmk_ble_profile_is_open(PILOT_SLOT) ? "free" :
                 (pilot_available() ? "bound" : "occupied"),
                 active_profile == PILOT_SLOT && advertising_status == ZMK_ADV_CONN,
-                (int)atomic_get(&links), (int)atomic_get(&writes), !!atomic_get(&hint_peer));
+                (int)atomic_get(&links), (int)atomic_get(&writes), !!atomic_get(&hint_peer),
+                active_profile == PILOT_SLOT && advertising_status == ZMK_ADV_CONN &&
+                zmk_ble_profile_is_open(PILOT_SLOT) && atomic_get(&pilot_limited));
     shell_print(sh, "accept=%d reject=%d waiting=%d complete=%d failed=%d last_level=%d sec_err=%d drop=%d",
                 (int)atomic_get(&accepted), (int)atomic_get(&rejects), (int)atomic_get(&waiting),
                 (int)atomic_get(&completions), (int)atomic_get(&failures), (int)atomic_get(&last_level),

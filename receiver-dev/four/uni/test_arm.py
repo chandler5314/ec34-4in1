@@ -57,12 +57,28 @@ def mock(uc, addr, size, name):
         if len(t["queue"]) >= 32:
             rc = -1
         else:
-            t["queue"].append(bytes(cpu.mem_read(b,8)))
+            t["queue"].append(bytes(cpu.mem_read(b,12)))
     elif name == "z_impl_k_msgq_purge":
         t["queue"].clear()
     elif name == "z_impl_k_msgq_get":
         assert get("phase") == ONLINE
-        if t.get("idle_ms", 0) > 0:
+        session = get("uni_sessions")
+        if t.get("fail_ticks") or t.get("rf_fault"):
+            rc = -1
+        elif session <= len(t.get("fail_reports", ())):
+            # Five failed attempts for the same neutral in-session frame.
+            # Leave another frame queued to check reset_link() discards it.
+            assert not t["queue"]
+            t["ms"] += t["fail_reports"][session-1]
+            t["retry"] = 5
+            t["queue"].append(bytes(8) + struct.pack("<I", session))
+            cpu.mem_write(b, t["queue"][0])
+        elif t.get("stale"):
+            # Simulate a preempted producer finishing after the purge.
+            assert not t["queue"] and session > 1
+            t["stale"] = False
+            cpu.mem_write(b, bytes(8) + struct.pack("<I", session-1))
+        elif t.get("idle_ms", 0) > 0:
             # Emulate the requested Zephyr queue timeout with a 32768 Hz clock.
             # No keyboard events arrive until this interval has passed.
             assert d == 0 and 0 < c <= 328
@@ -73,15 +89,16 @@ def mock(uc, addr, size, name):
             uc.reg_write(UC_ARM_REG_R0, 0xffffffff)
             uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
             return
-        t["polls"]+=1
-        if t["polls"] == 1:
-            assert get("wait_release") == 0
-            cpu.mem_write(b,bytes(8)) # only a neutral release in this worker test
         else:
-            put("park_requested",1)
-            put("command",3)
-            t["usb"]=True
-            rc = -1
+            t["polls"]+=1
+            if t["polls"] == 1:
+                assert get("wait_release") == 0
+                cpu.mem_write(b,bytes(8) + struct.pack("<I", session))
+            else:
+                put("park_requested",1)
+                put("command",3)
+                t["usb"]=True
+                rc = -1
     elif name == "ec34_radio_ok":
         rc = int(not t["suspended"])
     elif name == "ec34_storage_ready":
@@ -118,7 +135,17 @@ def mock(uc, addr, size, name):
     elif name == "unifying_connect":
         assert not t["suspended"]
         t["connect"]+=1
+        t["connect_backoff"].append(t["backoff"])
         if t["disconnect"] and t["connect"] == 1:
+            rc=5
+        if t["connect"] in t.get("miss", ()):
+            rc=1
+    elif name == "unifying_tick":
+        if t.get("fail_ticks"):
+            t["fail_ticks"] -= 1
+            rc=5
+        elif t.get("rf_fault"):
+            t["suspended"]=True
             rc=5
     elif name == "unifying_encrypted_keystroke":
         assert not any(cpu.mem_read(b,6)) and not c
@@ -131,13 +158,14 @@ def mock(uc, addr, size, name):
         else:
             put(a+20,get(a+20)+1)
     elif name in ("z_impl_k_uptime_ticks","clock"):
-        rc=t["ms"] if name=="clock" else (t["ms"]*32768)//1000
-        if name != "clock": uc.reg_write(UC_ARM_REG_R1,0)
+        rc=t["ms"] if name=="clock" else (t["ms"]*32768+999)//1000
+        if name != "clock": uc.reg_write(UC_ARM_REG_R1,rc >> 32)
     elif name == "z_impl_k_sleep":
-        t["ms"]+=30
         if get("phase")==RETRY:
             assert t["suspended"], "HF clock still held during reconnect backoff"
+            assert (a,b)==(656,0), "expected 20 ms per sleep at 32768 Hz"
             t["backoff"]+=1
+        t["ms"]+=(a * 1000 + 16384) // 32768
         if get("phase")==UNPAIRED or get("parked"):
             stop()
             return
@@ -150,8 +178,13 @@ def mock(uc, addr, size, name):
             t["step"] = 0
         t["suspended"]=False
         t["wake_calls"]+=1
+    elif name == "shell_fprintf_normal":
+        # AAPCS: variadic words start in r2, r3 then continue on stack.
+        fmt = bytes(cpu.mem_read(b,192)).split(b"\0",1)[0].decode()
+        args = [c,d] + [get(uc.reg_read(UC_ARM_REG_SP)+4*i) for i in range(fmt.count("%")-2)]
+        t["shell"].append((fmt,args))
     else:
-        assert name in ("set","unifying_tick","z_impl_device_is_ready",
+        assert name in ("set","z_impl_device_is_ready",
                         "k_work_reschedule","k_work_cancel_delayable")
     uc.reg_write(UC_ARM_REG_R0,rc & 0xffffffff)
     uc.reg_write(UC_ARM_REG_PC,uc.reg_read(UC_ARM_REG_LR))
@@ -165,14 +198,15 @@ def setup(**kw):
     for a,b in segments: cpu.mem_write(a,b)
     t=dict(usb=True,usb_calls=[],fn=1,queue=[],polls=0,bound=False,init=0,pairs=0,
            cancel=False,err=False,reserves=[],connect=0,disconnect=False,encrypted=[],
-           retry=0,ms=100,idle=0,suspended=False,backoff=0,wake_calls=0)
+           retry=0,ms=100,idle=0,suspended=False,backoff=0,wake_calls=0,connect_backoff=[],shell=[])
     t.update(kw)
     for name in ("zmk_usb_is_hid_ready zmk_endpoint_send_report zmk_keymap_layer_active "
                  "z_impl_k_msgq_put z_impl_k_msgq_get z_impl_k_msgq_purge ec34_radio_ok "
                  "ec34_storage_ready ec34_radio_init ec34_load z_impl_sys_csrand_get "
                  "unifying_pair ec34_reserve unifying_connect unifying_encrypted_keystroke "
                  "z_impl_k_uptime_ticks z_impl_k_sleep ec34_radio_idle ec34_radio_wake "
-                 "unifying_tick z_impl_device_is_ready k_work_reschedule k_work_cancel_delayable").split():
+                 "unifying_tick z_impl_device_is_ready k_work_reschedule k_work_cancel_delayable "
+                 "shell_fprintf_normal").split():
         if kw.get("rf") and name in ("ec34_radio_idle","ec34_radio_ok","ec34_radio_wake"):
             continue
         if kw.get("integrated") and name in ("ec34_radio_init","unifying_pair","unifying_connect",
@@ -200,13 +234,15 @@ for state in (BOOT,UNPAIRED,PAIRING,SEARCHING,RETRY,ONLINE):
     assert cpu.mem_read(run("__wrap_zmk_hid_get_consumer_report"),13)==bytes([2])+bytes(12)
     for page in (7,12):
         run("__wrap_zmk_endpoint_send_report",page)
-assert t["usb_calls"]==[7] and t["queue"]==[bytes([0x59,0,0,0,0,0,2,0]),bytes([0x92,1,0,0,0,0,0,1])]
+assert t["usb_calls"]==[7] and t["queue"]==[bytes([0x59,0,0,0,0,0,2,0])+bytes(4),bytes([0x92,1,0,0,0,0,0,1])+bytes(4)]
+assert get("uni_offline") == 10
 put("forced",1)
 run("__wrap_zmk_hid_keyboard_clear")
 run("__wrap_zmk_hid_consumer_clear")
 assert cpu.mem_read(k+3,1)[0]==0x59 and cpu.mem_read(c+1,1)[0]==0x92
 for i in range(36): run("__wrap_zmk_endpoint_send_report",7)
 assert get("overrun")==get("drops")==1 and len(t["queue"])==32
+assert get("uni_offline") == 10  # online overflow has its own counter
 run("reset_link")
 assert not t["queue"] and not get("overrun")
 run("switch_output",USB)
@@ -281,7 +317,51 @@ for connected in (False,True):
     assert t["backoff"]==25 and t["wake_calls"]==2
     assert t["encrypted"]==[12000,12000,12000,12001,12002]
     assert get("parked")==1 and get("forced")
+    assert get("uni_sessions")==1 and get("uni_losses")==get("uni_fast")==get("uni_recoveries")==0
 print("PASS battery and wired reconnect, HF clock released during backoff, counter discipline")
+
+for connected in (False,True):
+    setup(usb=connected, bound=True, fail_reports=(0,), stale=True)
+    run("worker",0,0,0)
+    assert t["connect_backoff"] == [0,0] and get("parked")
+    assert t["encrypted"] == [12000] + [12001]*5 + [12002,12003,12004]
+    assert get("reports")==1 and not t["queue"] and not t["stale"]
+    assert get("last_error")==0 and t["pairs"]==0 and t["reserves"]==[12000]
+    before = t["encrypted"].copy()
+    assert run("diag_cmd",BIND,1,0)==0
+    assert len(t["shell"])==2 and before==t["encrypted"] and not get("command")
+    (first,counts),(second,loss) = t["shell"]
+    assert first=="EC34D/1 uptime_ms=%u sessions=%u losses=%u recoveries=%u fast=%u offline=%u\n"
+    assert counts == [t["ms"],2,1,1,1,0], counts
+    assert second=="EC34D/1 last_ms=%u cause=%s rc=%d\n"
+    assert loss[0]==100 and bytes(cpu.mem_read(loss[1],7))==b"report\0" and loss[2]==5
+print("PASS immediate retry after online loss, stale frames rejected, read-only ec34diag output")
+
+setup(bound=True, fail_ticks=5, miss=(2,3))
+run("worker",0,0,0)
+assert t["connect_backoff"] == [0,0,25,50] and get("parked")
+assert get("uni_sessions")==2 and get("uni_losses")==get("uni_recoveries")==get("uni_fast")==1
+assert get("uni_loss_cause")==2 and get("uni_loss_rc")==5 and get("last_error")==0
+assert t["pairs"]==0 and t["reserves"]==[12000]
+print("PASS five failed keepalives, one immediate retry then 500 ms sleeps, retained original loss")
+
+for start in (100,0xffffff00):
+    setup(bound=True, ms=start, fail_reports=(0,1000,3500))
+    run("worker",0,0,0)
+    # 1000 ms + 500 ms sleep + 3500 ms reaches the cooldown exactly.
+    assert t["connect_backoff"] == [0,0,25,25] and get("parked")
+    assert get("uni_sessions")==4 and get("uni_losses")==get("uni_recoveries")==3
+    assert get("uni_fast")==2 and get("uni_loss_at")==((start+5000)&0xffffffff)
+    assert t["pairs"]==0 and t["reserves"]==[12000]
+print("PASS 5 s fast-retry rate limit, including 32-bit uptime wrap")
+
+setup(bound=True,rf_fault=True)
+run("worker",0,0,0)
+assert t["connect"]==1 and get("phase")==FAULT and get("uni_losses")==1
+assert get("uni_loss_cause")==4 and get("uni_loss_rc")==0xfffffffb
+assert get("uni_fast")==get("uni_recoveries")==0
+print("PASS unhealthy radio remains fail-closed, no accelerated retry")
+
 setup(usb=False,bound=True,err=True)
 run("worker",0,0,0)
 assert get("phase")==FAULT and not t["encrypted"] and not get("forced")
