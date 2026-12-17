@@ -1,6 +1,8 @@
 # EC34 接收器配对复核
 
-[试刷和排查步骤](firmware/README.md) · [本次编译的离线测试记录](receiver-dev/four/tests.log) · [固件哈希及验证范围](firmware/checks.json)
+> 本文记录到第五版。第六至十八版的六位码、L4 认证与接收器状态请看[后续实测](RESULTS.md)。
+
+[试刷和排查步骤](firmware/README.md) · [本次编译的离线测试记录](TESTS-18.txt) · [固件哈希及验证范围](firmware/checks.json)
 
 目标是用自己的键盘和接收器进行正常配对及输入。当前版本使用 EC34 名称，普通蓝牙保留原来的 1–3 槽，Bolt 用第四槽，优联另存一份记录。没有实现 Craft 身份、Options+ 管理或 Flow。Web Connect 的设备名称、完成配对、真正能输入和断电能重连需要分别验证。
 
@@ -99,7 +101,7 @@ EC34 当前只在第四槽广播 FD72。初次配对要求同一连接完成模�
 
 以 [MX Keys Mini](https://github.com/pwr-Solaar/Solaar/issues/1307#issuecomment-952986672)、[MX Keys S](https://www.reddit.com/r/linuxmint/comments/1oguplj/unable_to_pair_logitech_mx_keys_s_keyboard_in/)与 [MX Master 3S](https://github.com/bluez/bluez/issues/752) 的公开记录作对照。UUID 后的八字节中，第 4、5 字节按小端序与产品号吻合。两款键盘第 6、7 字节相同，和鼠标样本不同。最后一个字节随样本变化，含义未确定。该推断无法证明接收器检查哪些字段。
 
-**本版改动**　仅在未绑定的第四槽手动开启限时发现时，主广播把 HID 与 FD72 相邻排列，仍列出电池及设备信息服务。扫描响应返回本机蓝牙名称、使用 EC34 实际产品号的 FD72 数据和本机发射功率。八字节的最后一项试用零。为避免超长，名称超过 12 字节时只在响应里提供，超过 14 字节时省略功率字段。没有加入 Swift Pair 提示，没有替换设备身份，也没有降低配对安全等级。
+**第五版改动**　仅在未绑定的第四槽手动开启限时发现时，主广播把 HID 与 FD72 相邻排列，仍列出电池及设备信息服务。扫描响应返回本机蓝牙名称、使用 EC34 实际产品号的 FD72 数据和本机发射功率。八字节的最后一项试用零。为避免超长，名称超过 12 字节时只在响应里提供，超过 14 字节时省略功率字段。没有加入 Swift Pair 提示，没有替换设备身份，也没有降低配对安全等级。
 
 从优联重启进入第四槽后，第一次读取到 `limited=0`。Windows 收到 30 份普通广播和 29 份空扫描响应，C548 搜索完成、无候选。这一轮可用于验证普通模式保持不变。
 

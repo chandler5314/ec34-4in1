@@ -1,75 +1,41 @@
-# EC34 四模键盘 · Bolt 发现与优联重连测试版
+# EC34 四模静电容键盘 · 第十八版
 
-在 EC34 静电容键盘上，用一份 ZMK 固件切换 **USB、普通蓝牙、Logitech Unifying 优联和 Logi Bolt**。适配本项目 EC34 的 E73 nRF52840 主控、原有扫描电路和 UF2 引导程序。保留默认键位和原来的三个蓝牙槽。
+一份 ZMK 固件支持 USB、普通蓝牙、优联和 Bolt。适用于本工程 EC34 的 E73 nRF52840 模块、原扫描电路及 UF2 引导程序。无需改 PCB，原来的三个普通蓝牙槽都保留。
 
-> **第五版测试固件。绿色 Bolt C548 已能发现 EC34，首次配对在六位码前断开，尚不能通过 Bolt 输入。** 本版在第四槽限时发现时增加独立的扫描响应。优联程序与第四版相同，第四版已实测启动和输入，长期稳定性待验证。详见[扫描响应对照与实机记录](PAIRING.md#实机验收记录)。
+**绿色 C548 已通过断电自动回连实测。** 在一把 EC34 上完成六位码配对后，关电池、拔线再上电，键盘没有重新配对就能打字。只靠电池开机也能输入，拔插接收器后会自动恢复。还测试了电脑蓝牙开启时的普通蓝牙与 Bolt 切换。样本为一把键盘和一只 Bolt，长时间休眠及更多型号仍待验证。
 
-第四槽未绑定时，短按 Fn + 4 可开启两分钟的限时发现。主广播列出本机的完整 16 位服务列表。主动扫描时，键盘还会返回本机名称与 FD72 服务数据。从优联切过来会重启一次，请等重启结束后再短按 Fn + 4 开始测试。按 Fn + 6 可回到保留的优联连接。用 `ec34diag` 可查看已恢复的优联中断时长。尚未测量对续航的影响。[测试流程](PAIRING.md#候选版测试流程)
+[下载完整 ZIP](https://github.com/chandler5314/ec34-4in1/raw/refs/heads/test-bolt-reconnect-v18/firmware/EC34-4in1.zip) · [仅下载 UF2](https://github.com/chandler5314/ec34-4in1/raw/refs/heads/test-bolt-reconnect-v18/firmware/EC34-4in1.uf2) · [中文指南与排查](firmware/README.md) · [实机结果](RESULTS.md)
 
-## 下载
+## 日常使用
 
-| 文件 | 用途 |
+先按住 Fn，点按小键盘数字，先松数字再松 Fn。切换后不用一直按住。进出优联会自动重启，等几秒再打字。
+
+| 组合键 | 操作 |
 | --- | --- |
-| **[下载四模测试版 ZIP](https://github.com/chandler5314/ec34-4in1/raw/refs/heads/test-bolt-scan-response/firmware/EC34-4in1.zip)** | 解压后包含唯一一份可刷固件、中文说明、离线键位图和 Windows 检查工具 |
-| [只下载测试版 UF2](https://github.com/chandler5314/ec34-4in1/raw/refs/heads/test-bolt-scan-response/firmware/EC34-4in1.uf2) | 直接复制到 EC34 的 UF2 引导盘 |
-| [完整中文指南](firmware/README.md) · [校验信息](firmware/checks.json) | 刷写顺序、配对、状态含义和故障回退 |
+| Fn + 0 | 强制 USB |
+| Fn + 1、2、3 | 切换普通蓝牙槽 |
+| Fn + 4 | Bolt。已绑定时使用保存的接收器，空槽时开启两分钟发现 |
+| Fn + 6 | 切换优联。日常只需短按 |
+| Fn + 7 | 透传小键盘 7，没有分配管理功能 |
+| Fn + 8 | ZMK 自动选择 USB 或普通蓝牙 |
+| Fn + 9 | 仅优联模式下按住满 3 秒可开启配对。其他模式不执行操作 |
+| Fn + 5 | 进入 UF2 引导盘，仅刷固件时使用 |
 
-这是四模固件的独立仓库。原双模工程保留在 [tako34-config](https://github.com/chandler5314/tako34-config)。请从上表下载四模试刷包。
+> **日常只短按 Fn + 0。** 本版保留了维修手势。开机两分钟内，若已经在 USB 模式，按住 Fn + 0 达 6 至 12 秒再松开，可能删除本机已断开的第四槽绑定。接收器端仍保留记录。正常回连无需清理。
 
-下载后可用 `Get-FileHash .\EC34-4in1.uf2 -Algorithm SHA256` 核对解压后的 UF2。当前版本文件大小为 1,041,408 字节，SHA-256 为 `f06e350877466270849a712a6164c5f109bbc841e153c3aa71427a86b592aaf5`。
+## 初次使用
 
-## 第一次使用
+1. 仅向 EC34 的 UF2 引导盘复制一次 `EC34-4in1.uf2`。旧双模固件的 Fn + 0 可能会清除配对，确认刷入本版后再按。
+2. 给绿色接收器添加键盘时，在空的第四槽短按 Fn + 4。若从优联切过来，等重启完成再短按一次。键盘可能显示为 SSY34 或 EC34。看到六位码且键盘灯快速闪烁后，在 EC34 小键盘依次输入六个数字和小键盘 Enter。
+3. 成功后保持第四槽，关闭电池并拔掉数据线至少 5 秒，再上电。等待约 10 秒，直接打字。仅拔线且电池一直开着，不能验证冷启动。
+4. 从早期试验版升级时，原第四槽不会自动转换为新身份。已经能回连的设备不要重复配对。需要迁移时见[第四槽维护](firmware/README.md#第四槽维护)。
 
-1. **旧固件下 Fn + 0 会清除当前蓝牙绑定，Fn + 小数点会清空所有绑定。请等刷完新版再测试四模快捷键。** 确认是本项目的 EC34，备份可用的旧 UF2，准备另一把键盘操作电脑。先熟悉原板的硬件复位引导方法。用 USB 数据线连接 EC34。
-2. 按 **Fn + 小键盘 5** 进入原引导盘。只复制一次 `EC34-4in1.uf2`，等待自动重启。不要刷写罗技接收器，不要清空原配对或格式化引导盘。
-3. 按 **Fn + 0** 验证有线输入。打开解压目录中的 `EC34.html`，按页面提示测试松键、漏键和重复输入。
-4. 用下表切换。先松开其他键，按住 Fn，再按下并松开小键盘数字，最后松开 Fn。**进入或离开优联会暂时重启，等几秒即可。** 其他模式直接切换。成功选择后断电记忆。
+实测使用本机的正常接收器配对流程，未验证所有 Options+ 版本的添加界面。此版没有实现罗技商用型号的产品管理或 Flow。橙色 C52B 优联沿用原分区，已有偶发中断并自动恢复的记录。
 
-## Fn 快捷键
+## 工程与验证
 
-Fn 在顶行左起第二个。这里的数字都是小键盘上的实体键。
+[构建说明](BUILD-experiment.md) · [Bolt 修改](ec34-review/gatt-private) · [优联修改](ec34-review/uni-review-13) · [试验过程](PAIRING.md) · [离线测试记录](TESTS-18.txt)
 
-| 组合键 | 作用 |
-| --- | --- |
-| **Fn + 0** | 仅 USB |
-| **Fn + 1 / 2 / 3** | 普通蓝牙 1、2、3，空槽可在操作系统中配对 |
-| **Fn + 4** | 选择 Bolt 实验槽 4。短按可在空槽重开两分钟限时发现 |
-| **Fn + 5** | 进入 UF2 引导盘 |
-| **Fn + 6** | 切到优联并查找已保存的接收器 |
-| **Fn + 8** | 恢复原 ZMK 的 USB / 普通蓝牙自动选择 |
-| **优联模式下长按 Fn + 9 三秒** | 启动首次优联配对，约 30 秒有效 |
+本分支以第五版为构建基础，单独运行基础工程不会生成第十八版。[checks.json](firmware/checks.json) 记录的是离线构建信息。实际操作结果和验证范围另见 [RESULTS.md](RESULTS.md)。
 
-为保护现有绑定，此版取消了原来的 Fn + 0 和 Fn + 小数点清除配对快捷键。第四槽如已有普通蓝牙绑定，固件会拒绝覆盖。
-
-## 连接接收器
-
-日常使用优联按 **Fn + 6** 即可。只有第一次配对或确实要更换接收器时才长按 Fn + 9。四模版下若切到 Bolt 后无法输入，按 Fn + 0 回到 USB，或按 Fn + 1 回到已绑定的普通蓝牙第 1 槽。无需删除其他配对。
-
-**Bolt（绿色标志）**　打开 [Logi Web Connect](https://logiwebconnect.com/) 或 Logi Options+，选择对应接收器并添加设备。按 Fn + 4，松开 Fn。若搜索超时，在电脑端重新添加设备，再按一次 Fn + 4 重开广播。若界面发现 EC34 并显示六位码，等状态灯快闪或状态中出现 `waiting=1`，在 EC34 上直接按六个数字，再按小键盘 Enter。0–9 都能输入，前导零要保留，Num Lock 不影响配对。退格或 Delete 清空本轮数字，Esc 取消。[罗技配对码说明](https://hub.sync.logitech.com/mx-anywhere-3/post/logi-bolt-mice-keyboards-and-combos-connection-and-security-information-JNL4B0y7w0M8TGV)
-
-**优联（橙色标志）**　先按 Fn + 6 并等重启完成。让接收器进入添加设备状态，再同时按住 Fn + 9 三秒，灯快闪后松开。已配对时只需 Fn + 6。重新配对成功会替换键盘保存的优联记录。
-
-**确认输入来自接收器**　让数据线保持连接，打开离线测试页并试按按键。只拔掉接收器，输入应停止，重新插入后应恢复。再验证断电重连。强制无线模式会保留 USB 诊断串口，不向 USB 主机转发正常无线按键。
-
-## 排查与回退
-
-在解压后的试刷包目录打开 PowerShell。先运行前两行，通过拔插键盘确认串口号。示例中的 COM7 需换成实际值。Bolt 只在蓝牙程序下查询，Unifying 和 Diagnostics 只在优联程序下查询。
-
-```powershell
-.\check-dongles.ps1
-.\read-status.ps1 -List
-.\read-status.ps1 -Mode Four -Port COM7
-.\read-status.ps1 -Mode Bolt -Port COM7
-.\read-status.ps1 -Mode Unifying -Port COM7
-.\read-status.ps1 -Mode Diagnostics -Port COM7
-```
-
-遇到异常先按 Fn + 0 回 USB。若要回退，按 Fn + 5 再复制保留的旧 UF2。应用无法启动时用板上原有硬件复位方式进入引导盘。报告问题时附接收器型号、当前模式及状态行即可，**请不要提交配对码、密钥或闪存转储**。
-
-## 源码与测试
-
-- [Windows 构建步骤](README-build.md) · [构建脚本](receiver-dev/four/build.py) · [固件结构和测试细节](receiver-dev/four/README.md)
-- [模式切换](receiver-dev/four/common/modes.c) · [启动入口](receiver-dev/four/selector/selector.c) · [蓝牙与 Bolt](receiver-dev/four/ble) · [优联](receiver-dev/four/uni)
-- [离线测试记录](receiver-dev/four/tests.log) · [组件来源与许可](NOTICE.md)
-
-四模固件不含校准改动。暂未验证软件管理、Flow 或 Craft 型号识别，不承诺这些功能。
+UF2 SHA-256 为 `fe97e072f23b8cfb46298542bae94e2ff2810ea6780604cce2869c1bfe3de8a0`。
