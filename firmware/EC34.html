@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<title>EC34 · 四模快捷键与输入检查</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#152d2a;background:#f5f6f0;font:16px/1.65 system-ui,"Microsoft YaHei",sans-serif}
+main{max-width:1020px;margin:auto;padding:32px 20px}header{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #bbc9c1;padding-bottom:17px}
+h1,h2,p{margin:0}h1{font-size:26px;letter-spacing:-.4px}header small,.muted{color:#546860}
+.cols{display:grid;grid-template-columns:1.04fr 1fr;gap:34px;margin:26px 0}h2{font-size:18px;margin-bottom:10px}
+.keys{background:#d7ded4;display:grid;grid-template-columns:repeat(4,1fr);gap:7px;padding:11px;border-radius:15px;margin:15px 0}
+kbd{display:flex;align-items:center;justify-content:center;flex-direction:column;gap:3px;border-radius:7px;box-shadow:0 3px #0002;background:#fff;color:#233a33;font:600 21px/1.2 system-ui;height:65px}kbd span{font-size:13px;font-weight:500}.bt{background:#dbe7ff;color:#133865}.bolt{background:#116654;color:white}.uni{background:#ffe3c2;color:#804213}.boot{color:#833631;background:#ffecea}.double{grid-row:span 2;height:auto}.wide{grid-column:span 2}.sub{font-size:14px}.steps{padding:0 0 0 22px}li{margin-bottom:13px}.rule{padding:14px 0;border-top:1px solid #bccac1}.test{background:#fff;padding:20px;border-radius:12px;border:1px solid #c7d4cc}
+button{font:inherit;color:white;background:#135e4f;border:0;border-radius:8px;padding:12px 24px;cursor:pointer}button:focus-visible,#pad:focus{outline:3px solid #429880;outline-offset:4px}#pad{margin:14px 0;border-radius:8px;display:flex;gap:8px}#pad b{padding:10px 14px;border:1px solid #c9d6d2;border-radius:7px}.down{background:#ffe3c2}.ok{color:white;background:#166b58}#state{min-height:30px;margin-top:12px;font-weight:600}footer{padding-top:18px}
+@media(max-width:760px){.cols{grid-template-columns:1fr;gap:12px}header{display:block}main{padding:18px 14px}}@media print{.test{display:none}.cols{grid-template-columns:1fr 1fr}body{background:white}}
+</style>
+<main>
+<header><h1>EC34 · 四模快捷键</h1><small>单份 UF2　/　离线检查页</small></header>
+<div class="cols">
+<section><h2>按住 Fn，再轻按小键盘数字</h2>
+<p class="sub muted">Fn 在顶行左起第二个。切换时先松开其他按键。</p>
+<div class="keys">
+<kbd>Num</kbd><kbd>÷</kbd><kbd>×</kbd><kbd>−</kbd>
+<kbd>7</kbd><kbd>8<span>自动</span></kbd><kbd class="uni">9<span>优联配对</span></kbd><kbd class="double">＋</kbd>
+<kbd class="bolt">4<span>Bolt</span></kbd><kbd class="boot">5<span>刷机盘</span></kbd><kbd class="uni">6<span>优联</span></kbd>
+<kbd class="bt">1<span>蓝牙 1</span></kbd><kbd class="bt">2<span>蓝牙 2</span></kbd><kbd class="bt">3<span>蓝牙 3</span></kbd><kbd class="double">Enter</kbd>
+<kbd class="wide">0<span>USB</span></kbd><kbd>·</kbd>
+</div>
+<p class="sub">第一次用优联，先 Fn + 6，等键盘重启。接收器进入添加设备后，同时按住 Fn + 9 三秒。以后只需 Fn + 6。</p>
+</section>
+<section><h2>首次连接 Bolt</h2>
+<ol class="steps">
+<li>用数据线连接键盘，Fn + 5 进入原来的引导盘。只复制 <strong>EC34-4in1.uf2</strong>。重启后先按 Fn + 0 检查 USB。</li>
+<li>在 Logi Web Connect 或 Options+ 中选择绿色 Bolt 接收器并添加设备。在 EC34 按 <strong>Fn + 4</strong>，然后松开 Fn。</li>
+<li>接收器界面给出六位码且键盘进入输入状态后，直接在 EC34 上敲六个数字，最后按小键盘 Enter。保留开头的 0。退格清空，Esc 取消。</li>
+<li>完成配对再使用下方检查区。拔掉接收器时应该停止输入，重新插入后应能再次完成检查。</li>
+</ol>
+<p class="rule sub muted">切入或离开优联会短暂重启。Fn + 8 恢复 USB / 蓝牙自动选择。遇到问题时先用 Fn + 0 返回 USB。更多排错见同目录 README.md。</p>
+</section></div>
+<section class="test">
+<h2>检查小键盘的按下与松开</h2>
+<p class="sub muted">请先完成配对，不要在这里输入验证码。点击开始，松开 Fn，依次轻按 1、2、3、0、Enter。页面只在下方区域获得焦点时检查这五个物理键，不保存或上传输入。</p>
+<div id="pad" tabindex="-1" aria-label="本地按键测试"><b>1</b><b>2</b><b>3</b><b>0</b><b>Enter</b></div>
+<button id="start" type="button">开始检查</button>
+<p id="state" aria-live="polite">等待开始</p>
+</section>
+<footer class="sub muted">浏览器无法判定输入来自哪一个 USB 设备。请配合接收器拔插、键盘状态和断电重连验收。此页不操作键盘或接收器设置。</footer>
+</main>
+<script>
+const pad=document.getElementById('pad'),statusLine=document.getElementById('state');
+const seq=['Numpad1','Numpad2','Numpad3','Numpad0','NumpadEnter'];
+let pos=0,down=false,active=false;
+function stop(text){active=false;statusLine.textContent=text}
+document.getElementById('start').onclick=()=>{
+  pos=0;down=false;active=true;
+  for(const b of pad.children)b.className='';
+  pad.focus();statusLine.textContent='请按小键盘 1';
+};
+pad.onblur=()=>{if(active)stop('已暂停，请重新开始。')};
+pad.onkeydown=e=>{
+  if(!active||!seq.includes(e.code))return;
+  e.preventDefault();
+  if(e.repeat||down||e.code!==seq[pos]){stop('出现长按、重叠或顺序不符，请松手后重新开始。');return}
+  down=true;pad.children[pos].className='down';statusLine.textContent='已收到按下，请松手。';
+};
+pad.onkeyup=e=>{
+  if(!active||!down||e.code!==seq[pos])return;
+  e.preventDefault();down=false;pad.children[pos++].className='ok';
+  if(pos===seq.length)stop('已收到五组完整的按下和松开。请继续做接收器拔插与重连检查。');
+  else statusLine.textContent='请按小键盘 '+pad.children[pos].textContent;
+};
+</script>
+</html>

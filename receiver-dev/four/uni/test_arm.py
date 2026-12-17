@@ -1,0 +1,347 @@
+"""Run EC34's linked Thumb code against in-memory Zephyr and transport stubs.
+Never accesses a device, generates radio packets, or emits system input.
+"""
+from pathlib import Path
+import struct
+import sys
+ROOT = Path(__file__).resolve().parent
+sys.path[:0] = [str(ROOT.parents[1]/"bolt/testdeps"), str(ROOT.parents[2]/"ec34-review/build-env/pydeps")]
+from elftools.elf.elffile import ELFFile
+from unicorn import Uc, UC_ARCH_ARM, UC_MODE_THUMB, UC_MODE_MCLASS, UC_HOOK_CODE
+from unicorn.arm_const import (UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_SP, UC_ARM_REG_R0,
+                              UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3, UC_CPU_ARM_CORTEX_M4)
+if not __debug__:
+    raise RuntimeError("Run without -O")
+STOP, SP, BIND, STUB = 0xe5000, 0x2003ff00, 0x20030000, 0xe6000
+regs = (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3)
+with (ROOT/"build/zephyr/zmk.elf").open("rb") as stream:
+    elf = ELFFile(stream)
+    sym = {s.name: s["st_value"] for s in elf.get_section_by_name(".symtab").iter_symbols()}
+    segments = [(seg["p_vaddr"],seg.data()) for seg in elf.iter_segments()
+                if seg["p_type"] == "PT_LOAD" and seg["p_filesz"]]
+
+BOOT, USB, UNPAIRED, PAIRING, SEARCHING, ONLINE, RETRY, FAULT = range(8)
+def put(address, value):
+    cpu.mem_write(sym[address] if isinstance(address,str) else address, struct.pack("<I", value & 0xffffffff))
+
+def get(address):
+    return int.from_bytes(cpu.mem_read(sym[address] if isinstance(address,str) else address, 4), "little")
+
+def run(name, *args):
+    for r, v in zip(regs, args):
+        cpu.reg_write(r,v)
+    cpu.reg_write(UC_ARM_REG_SP,SP)
+    cpu.reg_write(UC_ARM_REG_LR,STOP | 1)
+    try:
+        cpu.emu_start(sym[name] | 1, STOP, count=800000)
+    except Exception:
+        print("failure calling", name, "PC", hex(cpu.reg_read(UC_ARM_REG_PC)), "phase",get("phase"))
+        raise
+    assert cpu.reg_read(UC_ARM_REG_PC) == STOP, (name,hex(cpu.reg_read(UC_ARM_REG_PC)),get("phase"))
+    return cpu.reg_read(UC_ARM_REG_R0)
+
+def stop():
+    cpu.reg_write(UC_ARM_REG_PC, STOP | 1)
+
+def mock(uc, addr, size, name):
+    a,b,c,d = [uc.reg_read(r) for r in regs]
+    rc=0
+    if name == "zmk_usb_is_hid_ready":
+        rc = int(t["usb"])
+    elif name == "zmk_endpoint_send_report":
+        t["usb_calls"].append(a)
+    elif name == "zmk_keymap_layer_active":
+        assert a == 1
+        rc = t["fn"]
+    elif name == "z_impl_k_msgq_put":
+        if len(t["queue"]) >= 32:
+            rc = -1
+        else:
+            t["queue"].append(bytes(cpu.mem_read(b,8)))
+    elif name == "z_impl_k_msgq_purge":
+        t["queue"].clear()
+    elif name == "z_impl_k_msgq_get":
+        assert get("phase") == ONLINE
+        t["polls"]+=1
+        if t["polls"] == 1:
+            assert get("wait_release") == 0
+            cpu.mem_write(b,bytes(8)) # only a neutral release in this worker test
+        else:
+            put("park_requested",1)
+            put("command",3)
+            t["usb"]=True
+            rc = -1
+    elif name in ("ec34_radio_ok","ec34_storage_ready"):
+        rc=1
+    elif name == "ec34_radio_init":
+        t["init"]+=1
+        put(a+16,STUB | 1)
+        put(a+20,STUB | 1)
+        put(a+24,(STUB+4) | 1)
+    elif name == "ec34_load":
+        if t["bound"]:
+            put(b,12000)
+        else:
+            rc = -2
+    elif name == "z_impl_sys_csrand_get":
+        cpu.mem_write(a,bytes(range(1,b+1)) if t.get("integrated") else bytes(b))
+    elif name == "unifying_pair":
+        assert get("phase")==PAIRING
+        t["pairs"]+=1
+        if t["cancel"]:
+            put("park_requested",1)
+            put("command",3)
+            rc=1
+    elif name == "ec34_reserve":
+        t["reserves"].append(b)
+        if t["err"]:
+            rc = -5
+        else:
+            put(c,b+8192)
+    elif name == "unifying_connect":
+        t["connect"]+=1
+        if t["disconnect"] and t["connect"] == 1:
+            rc=5
+    elif name == "unifying_encrypted_keystroke":
+        assert not any(cpu.mem_read(b,6)) and not c
+        assert t["reserves"] and get("counter") < get("limit")
+        assert get(a+20) == get("counter")
+        t["encrypted"].append(get("counter"))
+        if t["retry"]:
+            t["retry"]-=1
+            rc=5
+        else:
+            put(a+20,get(a+20)+1)
+    elif name in ("z_impl_k_uptime_ticks","clock"):
+        rc=t["ms"] if name=="clock" else (t["ms"]*32768)//1000
+        if name != "clock": uc.reg_write(UC_ARM_REG_R1,0)
+    elif name == "z_impl_k_sleep":
+        t["ms"]+=30
+        if get("phase")==UNPAIRED or get("parked"):
+            stop()
+            return
+    elif name == "ec34_radio_idle":
+        t["idle"]+=1
+    else:
+        assert name in ("set","ec34_radio_wake","unifying_tick","z_impl_device_is_ready",
+                        "k_work_reschedule","k_work_cancel_delayable")
+    uc.reg_write(UC_ARM_REG_R0,rc & 0xffffffff)
+    uc.reg_write(UC_ARM_REG_PC,uc.reg_read(UC_ARM_REG_LR))
+
+def setup(**kw):
+    global cpu,t
+    cpu=Uc(UC_ARCH_ARM, UC_MODE_THUMB|UC_MODE_MCLASS)
+    cpu.ctl_set_cpu_model(UC_CPU_ARM_CORTEX_M4)
+    cpu.mem_map(0,0x100000)
+    cpu.mem_map(0x20000000,0x40000)
+    for a,b in segments: cpu.mem_write(a,b)
+    t=dict(usb=True,usb_calls=[],fn=1,queue=[],polls=0,bound=False,init=0,pairs=0,
+           cancel=False,err=False,reserves=[],connect=0,disconnect=False,encrypted=[],
+           retry=0,ms=100,idle=0)
+    t.update(kw)
+    for name in ("zmk_usb_is_hid_ready zmk_endpoint_send_report zmk_keymap_layer_active "
+                 "z_impl_k_msgq_put z_impl_k_msgq_get z_impl_k_msgq_purge ec34_radio_ok "
+                 "ec34_storage_ready ec34_radio_init ec34_load z_impl_sys_csrand_get "
+                 "unifying_pair ec34_reserve unifying_connect unifying_encrypted_keystroke "
+                 "z_impl_k_uptime_ticks z_impl_k_sleep ec34_radio_idle ec34_radio_wake "
+                 "unifying_tick z_impl_device_is_ready k_work_reschedule k_work_cancel_delayable").split():
+        if kw.get("rf") and name in ("ec34_radio_idle","ec34_radio_ok","ec34_radio_wake"):
+            continue
+        if kw.get("integrated") and name in ("ec34_radio_init","unifying_pair","unifying_connect",
+                                              "unifying_tick","unifying_encrypted_keystroke"):
+            continue
+        addr=sym[name]&~1
+        cpu.hook_add(UC_HOOK_CODE,mock,name,addr,addr)
+    for addr,name in ((STUB,"set"),(STUB+4,"clock")):
+        cpu.hook_add(UC_HOOK_CODE,mock,name,addr,addr)
+
+setup()
+run("switch_output",USB)
+k=run("zmk_hid_get_keyboard_report")
+c=run("zmk_hid_get_consumer_report")
+cpu.mem_write(k+1,bytes([2,0,0x59,0,0,0,0,0]))
+cpu.mem_write(c+1,bytes([0x92,1]))
+run("switch_output",USB)
+assert run("__wrap_zmk_hid_get_keyboard_report")==k
+assert run("__wrap_zmk_hid_get_consumer_report")==c
+run("__wrap_zmk_endpoint_send_report",7)
+assert t["usb_calls"]==[7] and not t["queue"]
+for state in (BOOT,UNPAIRED,PAIRING,SEARCHING,RETRY,ONLINE):
+    put("phase",state)
+    assert cpu.mem_read(run("__wrap_zmk_hid_get_keyboard_report"),9)==bytes([1])+bytes(8)
+    assert cpu.mem_read(run("__wrap_zmk_hid_get_consumer_report"),13)==bytes([2])+bytes(12)
+    for page in (7,12):
+        run("__wrap_zmk_endpoint_send_report",page)
+assert t["usb_calls"]==[7] and t["queue"]==[bytes([0x59,0,0,0,0,0,2,0]),bytes([0x92,1,0,0,0,0,0,1])]
+put("forced",1)
+run("__wrap_zmk_hid_keyboard_clear")
+run("__wrap_zmk_hid_consumer_clear")
+assert cpu.mem_read(k+3,1)[0]==0x59 and cpu.mem_read(c+1,1)[0]==0x92
+for i in range(36): run("__wrap_zmk_endpoint_send_report",7)
+assert get("overrun")==get("drops")==1 and len(t["queue"])==32
+run("reset_link")
+assert not t["queue"] and not get("overrun")
+run("switch_output",USB)
+assert get("wait_release")
+run("__wrap_zmk_endpoint_send_report",7)
+assert t["usb_calls"]==[7]
+run("__wrap_zmk_hid_keyboard_clear")
+run("__wrap_zmk_hid_consumer_clear")
+run("__wrap_zmk_endpoint_send_report",7)
+assert not get("wait_release") and t["usb_calls"]==[7,7]
+print("PASS USB/GET_REPORT isolation, HID snapshots, held-key transition and overflow purge")
+
+setup()
+put(BIND+4,1)
+run("pressed",BIND)
+run("released",BIND)
+run("held",0)
+assert not get("command")
+run("pressed",BIND)
+t["fn"]=0
+run("held",0)
+assert not get("command")
+t["fn"]=1
+run("held",0)
+assert get("command")==1
+for cmd in (2,3):
+    put(BIND+4,cmd)
+    run("pressed",BIND)
+    assert get("command")==cmd
+print("PASS Fn pairing hold guard, cancellation and output selection")
+
+for connected, bound in ((False,False),(True,False)):
+    setup(usb=connected,bound=bound)
+    run("worker",0,0,0)
+    assert get("phase")==UNPAIRED and get("forced")
+    assert t["init"]==t["connect"]==t["pairs"]==0 and not t["reserves"]
+print("PASS no unsolicited pairing, USB muted during Unifying boot and unpaired inactivity")
+
+setup(cancel=True,bound=True)
+put("command",1)
+run("worker",0,0,0)
+assert get("parked")==1 and get("has_pair")==1 and t["pairs"]==1 and not t["reserves"]
+print("PASS aborted pairing keeps stored association, quiesces before changing engines")
+setup()
+put("command",1)
+run("worker",0,0,0)
+assert get("parked")==1 and get("progress")==6 and t["pairs"]==1
+assert t["reserves"]==[0] and t["encrypted"]==[0,1,2] and get("reports")==1
+assert t["idle"] and get("forced")
+print("PASS simulated successful association, pre-reserve, online, key-up, pause")
+for connected in (False,True):
+    setup(usb=connected,bound=True,disconnect=True,retry=2)
+    run("worker",0,0,0)
+    assert t["pairs"]==0 and t["connect"]==2 and t["reserves"]==[12000]
+    assert t["encrypted"]==[12000,12000,12000,12001,12002]
+    assert get("parked")==1 and get("forced")
+print("PASS battery and wired reconnect, retry without counter reuse for new data")
+setup(usb=False,bound=True,err=True)
+run("worker",0,0,0)
+assert get("phase")==FAULT and not t["encrypted"] and not get("forced")
+assert get("last_error")==0xfffffffb
+print("PASS failed counter reservation disables wireless transmission")
+print("All checks use emulated CPU and transport stubs, no receiver is involved.")
+
+# Exercise the linked library as well, replacing only the chip callbacks.
+# All responses below are inert, local parser fixtures, not captures.
+def memory_boundary(uc, addr, size, name):
+    a,b = (uc.reg_read(r) for r in regs[:2])
+    rc = 0
+    if name == "malloc":
+        assert 0 < a <= 64
+        rc = t["heap"]
+        t["allocated"].add(rc)
+        t["heap"]+=64
+        assert t["heap"] < 0x20030000
+        cpu.mem_write(rc,b"\xcd"*64)
+    elif name == "free":
+        t["allocated"].remove(a)
+    elif name == "ec34_radio_init":
+        for i in range(7): put(a+i*4,STUB+0x100+i*4+1)
+        put(a+28,sym["unifying_encrypt"] | 1)
+    elif name == "ms":
+        rc=t["ms"]
+    elif name == "available":
+        rc=bool(t["reply"])
+    elif name == "size":
+        rc=len(t["reply"])
+    elif name == "read":
+        assert b == len(t["reply"])
+        cpu.mem_write(a,t["reply"])
+        t["reply"]=b""
+        rc=b
+    elif name == "send":
+        assert b in (5,10,22), b
+        message=cpu.mem_read(a,b)
+        assert (sum(message)&255)==0, ("bad client checksum",get("phase"),b,t["step"])
+        if get("phase")==PAIRING:
+            t["step"]+=1
+            if t["step"] == 1: t["token"]=message[0]
+            if t["step"] in (2,4,6):
+                assert b==5
+                i=t["step"]//2-1
+                response=bytearray([22,22,10][i])
+                response[0]=t["token"] if i==0 else 0
+                response[2]=[1,2,6][i]
+                response[-1]=(-sum(response))&255
+                t["reply"]=bytes(response)
+        elif b==22:
+            t["key_up"]+=1
+        else:
+            t["wake"]+=1
+    else:
+        assert name in ("address","channel")
+    uc.reg_write(UC_ARM_REG_R0,int(rc))
+    uc.reg_write(UC_ARM_REG_PC,uc.reg_read(UC_ARM_REG_LR))
+
+setup(integrated=True, heap=0x20020000, allocated=set(), reply=b"", step=0, key_up=0, wake=0)
+for i, name in enumerate(("send","read","available","size","address","channel","ms")):
+    addr=STUB+0x100+i*4
+    cpu.hook_add(UC_HOOK_CODE,memory_boundary,name,addr,addr)
+for name in ("malloc","free","ec34_radio_init"):
+    addr=sym[name]&~1
+    cpu.hook_add(UC_HOOK_CODE,memory_boundary,name,addr,addr)
+put("command",1)
+run("worker",0,0,0)
+assert not t["allocated"]
+assert (t["step"],t["wake"],t["key_up"])==(7,1,3),t
+assert get("parked")==1 and get("progress")==6 and get("reports")==1
+assert len(t["reserves"])==1 and get("counter")==t["reserves"][0]+3
+print("PASS real device-side library in ARM image: synthetic replies, checksums, wake, encrypted releases, balanced allocations")
+
+# Run adapter + Nordic ESB initialization against isolated register RAM.
+# The peripheral model does not implement any over-air or interrupt activity.
+setup(integrated=True,rf=True)
+for base, length in ((0x10000000,0x2000),(0x40000000,0x30000),(0xe000e000,0x2000)):
+    cpu.mem_map(base,length)
+def clock_stub(uc,addr,size,user):
+    uc.reg_write(UC_ARM_REG_R0,0)
+    uc.reg_write(UC_ARM_REG_PC,uc.reg_read(UC_ARM_REG_LR))
+for name in ("request_hfclk","onoff_release"):
+    addr=sym[name]&~1
+    cpu.hook_add(UC_HOOK_CODE,clock_stub,name,addr,addr)
+res=run("ec34_radio_init",sym["iface"])
+assert res==0,hex(res)
+assert run("ec34_radio_ok")==1
+base=0x40001000
+reg=lambda offset: get(base+offset)
+assert run("set_channel",8)==0
+cpu.mem_write(BIND,bytes([1,2,3,4,5]))
+assert run("set_address",BIND)==0
+assert reg(0x510)==1 and reg(0x514)==0x30006    # proprietary 2 Mbps, S1=3, LFLEN=6
+assert reg(0x518)==0x1040020                  # big endian, base=4, MAXLEN=32
+assert reg(0x51c)==0x20c04080 and (reg(0x524)&255)==0xa0
+assert reg(0x534)==2 and reg(0x538)==0x11021
+assert run("esb_is_idle")==1
+run("ec34_radio_idle")
+assert run("ec34_radio_ok")==0
+assert run("ec34_radio_wake")==0 and run("ec34_radio_ok")==1
+print("PASS Nordic ESB initial setup and idle/wake paths in register RAM, clock requests stubbed")
+
+cpu.mem_write(BIND,bytes([5])+bytes(36))
+assert run("esb_write_payload",BIND)==0 and run("esb_start_tx")==0
+assert reg(0x508)==8 and run("esb_is_idle")==0
+run("ec34_radio_idle")
+assert run("ec34_radio_ok")==1
+print("PASS in-memory ESB transaction setup: primary pipe, address conversion, channel, DPL, CRC, busy guard")

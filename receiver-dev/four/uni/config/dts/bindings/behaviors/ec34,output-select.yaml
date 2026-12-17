@@ -1,0 +1,3 @@
+description: EC34 physical connection selector
+compatible: "ec34,output-select"
+include: one_param.yaml

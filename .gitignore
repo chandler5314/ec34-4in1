@@ -1,0 +1,15 @@
+/ec34-review/build-env/
+/receiver-dev/tools/
+/receiver-dev/bolt/testdeps/
+/receiver-dev/four/*/zmk/
+/receiver-dev/four/*/build/
+/receiver-dev/four/*/cache/
+/receiver-dev/four/*/tmp/
+/receiver-dev/four/*/compile.log
+/receiver-dev/four/*/configure.log
+/receiver-dev/four/EC34-4in1/
+/receiver-dev/four/EC34-4in1.zip
+__pycache__/
+*.pyc
+*.7z
+.venv/

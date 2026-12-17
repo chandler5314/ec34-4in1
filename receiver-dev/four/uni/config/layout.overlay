@@ -1,0 +1,10 @@
+/* The Adafruit bootloader and ZMK settings remain in their original partitions. */
+&code_partition { reg = <0x26000 0x2000>; };
+&flash0 {
+    partitions {
+        ec34_ble: partition@28000 { reg = <0x28000 0x68000>; };
+        ec34_uni: partition@90000 { reg = <0x90000 0x58000>; };
+        ec34_choice: partition@e8000 { reg = <0xe8000 0x2000>; };
+    };
+};
+/ { chosen { zephyr,code-partition = &ec34_uni; }; };

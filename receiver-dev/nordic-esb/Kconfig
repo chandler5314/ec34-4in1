@@ -1,0 +1,68 @@
+#
+# Copyright (c) 2018 Nordic Semiconductor ASA
+#
+# SPDX-License-Identifier: LicenseRef-Nordic-5-Clause
+#
+
+menuconfig ESB
+	bool "Enhanced ShockBurst"
+	depends on SOC_NRF52840 && HAS_HW_NRF_PPI && !BT && !IEEE802154
+	select NRFX_PPI
+	select NRFX_TIMER2
+	default n
+	help
+	  Enable ESB functionality.
+
+if ESB
+
+config ESB_MAX_PAYLOAD_LENGTH
+	int "Maximum payload size"
+	default 32
+	range 1 252
+	help
+	  The maximum size of the payload.
+
+config ESB_TX_FIFO_SIZE
+	int "TX buffer length"
+	default 8
+	help
+	  The length of the TX FIFO buffer, in number of elements.
+
+config ESB_RX_FIFO_SIZE
+	int "RX buffer length"
+	default 8
+	help
+	  The length of the RX FIFO buffer, in number of elements.
+
+config ESB_PIPE_COUNT
+	int "Maximum number of pipes"
+	default 8
+	range 1 8
+	help
+	  The maximum number of pipes allowed in the API. Can be used if you
+	  need to restrict the number of pipes used. The purpose is to prevent
+	  accidental use of additional pipes, but it's not a problem leaving
+	  this at 8 even if fewer pipes are used.
+
+config ESB_RADIO_IRQ_PRIORITY
+	int "Radio interrupt priority"
+	range 0 5 if ZERO_LATENCY_IRQS
+	range 0 6
+	default 1
+
+config ESB_EVENT_IRQ_PRIORITY
+	int "Event interrupt priority"
+	range 0 5 if ZERO_LATENCY_IRQS
+	range 0 6
+	default 2
+
+# Dedicated timer and EGU reserved by this driver. No dynamic radio sharing.
+config ESB_SYS_TIMER_INSTANCE
+	int
+	default 2
+
+module=ESB
+module-str=ESB
+source "${ZEPHYR_BASE}/subsys/logging/Kconfig.template.log_config"
+
+endif # NRF_ENHANCED_SHOCKBURST

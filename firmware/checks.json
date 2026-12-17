@@ -1,0 +1,26 @@
+{
+  "file": "EC34-4in1.uf2",
+  "sha256": "07c0a8197ddd63864d1051f8d87ee6120af4213dbf99cf5683e93fc1fe3f46c1",
+  "bytes": 1038336,
+  "blocks": 2028,
+  "flash_start": "0x26000",
+  "flash_end_exclusive": "0xa4c00",
+  "family": "0xada52840",
+  "mode_journal": "[0xe8000,0xea000)",
+  "zmk_storage": "[0xec000,0xf4000)",
+  "ble": {
+    "offset": "0x28000",
+    "size": 211128,
+    "sha256": "05ff8b4d024d08c20360801787493ab3bf75e8692ea6b2ad623637147cd810e9",
+    "scanner_sha256": "8894d881c25b0eaa10028283f1aae33587bebe1d1e2b860947b984a2be0f6ee5"
+  },
+  "unifying": {
+    "offset": "0x90000",
+    "size": 84832,
+    "sha256": "01b79e2037bf84dc8cb911139aa5c8d433f9b03fd7ac2f83599e77c7c508108c",
+    "scanner_sha256": "8894d881c25b0eaa10028283f1aae33587bebe1d1e2b860947b984a2be0f6ee5"
+  },
+  "boot_selector_simulated": true,
+  "keyboard_hardware_tested": false,
+  "wireless_pairing_verified": false
+}

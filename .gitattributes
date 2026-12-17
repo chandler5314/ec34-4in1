@@ -1,0 +1,4 @@
+# Keep byte-level baseline checks independent of Windows Git line endings.
+* -text
+*.uf2 binary
+*.zip binary

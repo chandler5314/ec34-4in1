@@ -1,0 +1,11 @@
+/ {
+    chosen {
+        zephyr,shell-uart = &ec34_console;
+    };
+};
+
+&zephyr_udc0 {
+    ec34_console: ec34_console {
+        compatible = "zephyr,cdc-acm-uart";
+    };
+};

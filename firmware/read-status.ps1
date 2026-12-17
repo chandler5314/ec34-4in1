@@ -1,0 +1,118 @@
+#Requires -Version 5.0
+<#
+.SYNOPSIS
+List matching USB CDC ports, or read EC34 keyboard status on one chosen port.
+.EXAMPLE
+.\read-status.ps1 -List
+.EXAMPLE
+.\read-status.ps1 -Mode Four -Port COM7
+.EXAMPLE
+.\read-status.ps1 -Mode Unifying -Port COM7 -Count 3
+.EXAMPLE
+.\read-status.ps1 -Mode Bolt -Port COM8
+#>
+[CmdletBinding()]
+param(
+    [ValidateSet('Unifying', 'Bolt', 'Four')] [string] $Mode,
+    [ValidatePattern('\ACOM[1-9][0-9]{0,4}\z')] [string] $Port,
+    [ValidateRange(1, 30)] [int] $Count = 1,
+    [switch] $List
+)
+
+function Get-Ec34CdcPort {
+    try {
+        $devices = Get-PnpDevice -PresentOnly -Class Ports -ErrorAction Stop
+    } catch {
+        if ($_.FullyQualifiedErrorId -like 'CmdletizationQuery_NotFound*') { return }
+        throw 'Unable to check connected USB ports using Get-PnpDevice.'
+    }
+    foreach ($device in $devices) {
+        if ($device.Status -eq 'OK' -and $device.Service -eq 'usbser' -and
+            $device.InstanceId -match '\AUSB\\VID_1D50&PID_615E&MI_[0-9A-F]{2}\\[^\\]+\z' -and
+            $device.FriendlyName -match '\((COM[1-9][0-9]{0,4})\)\s*\z') {
+            $Matches[1].ToUpperInvariant()
+        }
+    }
+}
+
+function ConvertFrom-Ec34Status {
+    param([string] $Mode, [string] $Text)
+    # Accept a complete, ordered frame only. Never echo prompts or raw serial text.
+    $num = '-?[0-9]{1,10}'
+    if ($Mode -eq 'Unifying') {
+        $patterns = @(
+            "^EC34U/1 state=(boot|usb|unpaired|pair|connect|online|retry|fault) saved=[01] usb=[01] force=[01] err=$num pair_rc=$num attempts=$num$"
+            "^EC34U/1 stage=$num radio=[01] acks=[0-9]{1,10} reports=$num overflow=$num$"
+        )
+    } elseif ($Mode -eq 'Bolt') {
+        $patterns = @(
+            "^slot=[0-9]{1,2} slot4=(free|bound|occupied) fd72_adv=[01] links=$num mode_writes=$num mode_live=[01]$"
+            "^accept=$num reject=$num waiting=$num complete=$num failed=$num last_level=$num sec_err=$num drop=$num$"
+            "^online=[01] level=$num hid_ccc=[01] route4=[01] ready=[01] queued=$num$"
+        )
+    } elseif ($Mode -eq 'Four') {
+        $patterns = @(
+            "^EC34F/1 engine=(ble|uni) mode=[0-468] saved=[0-468] slot=[0-5] usb=[01] output=[0-3] ready=[01] busy=[01] err=$num$"
+        )
+    } else { return }
+    $lines = $Text -split '[\r\n]+'
+    $frame = @()
+    # The last fragment may end in the middle of a counter.
+    for ($i = 0; $i -lt $lines.Count - 1; $i++) {
+        $line = $lines[$i]
+        if ($line -cmatch $patterns[0]) { $frame = @() }
+        if ($line -cnotmatch $patterns[$frame.Count]) {
+            $frame = @()
+            continue
+        }
+        $frame += $line
+        if ($frame.Count -eq $patterns.Count) { return $frame }
+    }
+}
+
+$ports = @(Get-Ec34CdcPort)
+if ($List -or !$Port) {
+    if (!$ports.Count) {
+        'No connected 1D50:615E USB CDC ports found.'
+    } else {
+        $ports | Sort-Object -Unique
+    }
+    return
+}
+if (!$Mode) { throw 'Select -Mode Four, -Mode Unifying or -Mode Bolt with -Port.' }
+if (@($ports | Where-Object { $_ -eq $Port }).Count -ne 1) {
+    throw 'Selected port is not a unique connected 1D50:615E USB CDC port.'
+}
+
+$query = switch ($Mode) {
+    'Four'     { "ec34`r" }
+    'Unifying' { "ec34u`r" }
+    'Bolt'     { "bolt`r" }
+    default    { throw 'Unknown mode.' }
+}
+$serial = [System.IO.Ports.SerialPort]::new($Port.ToUpperInvariant(), 115200)
+try {
+    $serial.DtrEnable = $true
+    $serial.WriteTimeout = 750
+    $serial.Open()
+    Start-Sleep -Milliseconds 350
+    for ($poll = 0; $poll -lt $Count; $poll++) {
+        if ($poll) { Start-Sleep -Seconds 1 }
+        $serial.DiscardInBuffer()
+        $serial.Write($query)
+        $clock = [System.Diagnostics.Stopwatch]::StartNew()
+        $data = ''
+        do {
+            Start-Sleep -Milliseconds 50
+            $data += $serial.ReadExisting()
+            if ($data.Length -gt 4096) { throw 'Status response too large.' }
+            $report = @(ConvertFrom-Ec34Status -Mode $Mode -Text $data)
+        } while (!$report.Count -and $clock.ElapsedMilliseconds -lt 2500)
+        if (!$report.Count) { throw 'Missing status frame.' }
+        $report
+    }
+} catch {
+    throw 'No complete EC34 status. Check the firmware mode, USB connection and port availability.'
+} finally {
+    $serial.Dispose()
+}

@@ -1,0 +1,149 @@
+/* SPDX-License-Identifier: MIT
+ * EC34 device side interoperability experiment. Included by the pinned ZMK ble.c.
+ * An unauthenticated mode request is a hint only. It never authorizes input.
+ */
+#include <zephyr/bluetooth/gatt.h>
+#include <zephyr/shell/shell.h>
+#include <zephyr/sys/atomic.h>
+#include <zmk/endpoints.h>
+
+#define PILOT_SLOT 3
+#define PILOT_MARK "EC34 FD72"
+BUILD_ASSERT(ZMK_BLE_PROFILE_COUNT > PILOT_SLOT);
+BUILD_ASSERT(!IS_ENABLED(CONFIG_BT_SMP_SC_ONLY) && IS_ENABLED(CONFIG_BT_SMP_SC_PAIR_ONLY));
+BUILD_ASSERT(IS_ENABLED(CONFIG_BT_SMP_ENFORCE_MITM));
+BUILD_ASSERT(!IS_ENABLED(CONFIG_BT_KEYS_OVERWRITE_OLDEST));
+BUILD_ASSERT(!IS_ENABLED(CONFIG_ZMK_BLE_CLEAR_BONDS_ON_START));
+BUILD_ASSERT(!IS_ENABLED(CONFIG_BT_SMP_ALLOW_UNAUTH_OVERWRITE));
+BUILD_ASSERT(!IS_ENABLED(CONFIG_LOG));
+BUILD_ASSERT(!IS_ENABLED(CONFIG_BT_GATT_AUTO_SEC_REQ));
+BUILD_ASSERT(!IS_ENABLED(CONFIG_TAKO_REGOUT0_3V));
+
+extern bool ec34_hid_subscribed(struct bt_conn *conn);
+extern int ec34_output_override(void);
+extern atomic_t ec34_reports;
+static const struct bt_conn_auth_cb bolt_auth;
+/* Each connection uses the pairing policy selected when the link was established. */
+static atomic_t connection_slot[CONFIG_BT_MAX_CONN];
+static atomic_t normal_peer;
+static atomic_t links, writes, rejects, accepted, completions, failures, sec_err, last_level;
+static atomic_t hint_peer, keypress_enabled, confirming, waiting, submitted, last_drop;
+static struct k_spinlock pin_lock;
+static uint32_t input_value;
+static unsigned int input_len;
+
+/* Signal PIN entry on the existing LED without echoing digits or their count. */
+bool ec34_waiting_digits(void) {
+    return active_profile == PILOT_SLOT && atomic_get(&waiting) != 0;
+}
+
+bool ec34_pairing_busy(void) {
+    return atomic_get(&confirming) || atomic_get(&normal_peer);
+}
+
+static bool selected_link(struct bt_conn *conn) {
+    return atomic_get(&connection_slot[bt_conn_index(conn)]) == active_profile + 1;
+}
+
+static bool pilot_available(void) {
+    return zmk_ble_profile_is_open(PILOT_SLOT) ||
+           !memcmp(profiles[PILOT_SLOT].name, PILOT_MARK, sizeof(PILOT_MARK));
+}
+
+static bool pilot_match(struct bt_conn *conn) {
+    return atomic_get(&hint_peer) == bt_conn_index(conn) + 1;
+}
+
+static bool pilot_target(struct bt_conn *conn) {
+    if (active_profile != PILOT_SLOT || !selected_link(conn) || !pilot_available() ||
+        ec34_output_override() == 3 || ec34_output_override() == 1) {
+        return false;
+    }
+    int existing = zmk_ble_profile_index(bt_conn_get_dst(conn));
+    return zmk_ble_active_profile_is_open() ? existing < 0 : existing == PILOT_SLOT;
+}
+
+/* Own name, keyboard appearance and supported services. No borrowed VID, PID or model. */
+static const struct bt_data pilot_data[] = {
+    BT_DATA_BYTES(BT_DATA_FLAGS, BT_LE_AD_GENERAL | BT_LE_AD_NO_BREDR),
+    BT_DATA_BYTES(BT_DATA_GAP_APPEARANCE, BT_BYTES_LIST_LE16(CONFIG_BT_DEVICE_APPEARANCE)),
+    BT_DATA_BYTES(BT_DATA_UUID16_SOME, BT_UUID_16_ENCODE(BT_UUID_HIDS_VAL),
+                  BT_UUID_16_ENCODE(BT_UUID_BAS_VAL), BT_UUID_16_ENCODE(0xfd72)),
+};
+
+static int pilot_advertise(void) {
+    if (active_profile != PILOT_SLOT) {
+        return bt_le_adv_start(ZMK_ADV_CONN_NAME, zmk_ble_ad, ARRAY_SIZE(zmk_ble_ad), NULL, 0);
+    }
+    return bt_le_adv_start(ZMK_ADV_CONN_NAME, pilot_data, ARRAY_SIZE(pilot_data), NULL, 0);
+}
+
+static ssize_t mode_read(struct bt_conn *conn, const struct bt_gatt_attr *attr,
+                         void *buf, uint16_t len, uint16_t offset) {
+    if (!pilot_target(conn)) {
+        return BT_GATT_ERR(BT_ATT_ERR_READ_NOT_PERMITTED);
+    }
+    uint8_t mode = pilot_match(conn) ? 2 : 0;
+    return bt_gatt_attr_read(conn, attr, buf, len, offset, &mode, sizeof(mode));
+}
+
+static ssize_t mode_write(struct bt_conn *conn, const struct bt_gatt_attr *attr,
+                          const void *buf, uint16_t len, uint16_t offset, uint8_t flags) {
+    if (!pilot_target(conn) || (flags & BT_GATT_WRITE_FLAG_PREPARE)) {
+        return BT_GATT_ERR(BT_ATT_ERR_WRITE_NOT_PERMITTED);
+    }
+    if (offset) {
+        return BT_GATT_ERR(BT_ATT_ERR_INVALID_OFFSET);
+    }
+    if (len != 1) {
+        return BT_GATT_ERR(BT_ATT_ERR_INVALID_ATTRIBUTE_LEN);
+    }
+    if (*(const uint8_t *)buf != 2) {
+        return BT_GATT_ERR(BT_ATT_ERR_VALUE_NOT_ALLOWED);
+    }
+    if (!atomic_cas(&hint_peer, 0, bt_conn_index(conn) + 1) && !pilot_match(conn)) {
+        return BT_GATT_ERR(BT_ATT_ERR_WRITE_NOT_PERMITTED);
+    }
+    atomic_inc(&writes);
+    return len;
+}
+
+/* Public observation of mouse mode selection, not verified for a hardware keyboard. */
+BT_GATT_SERVICE_DEFINE(zz_ec34_mode,
+    BT_GATT_PRIMARY_SERVICE(BT_UUID_DECLARE_16(0xfd72)),
+    BT_GATT_CHARACTERISTIC(BT_UUID_DECLARE_128(
+        BT_UUID_128_ENCODE(0xfd720003, 0x0000, 0x1000, 0x8000, 0x011f2000046d)),
+        BT_GATT_CHRC_WRITE | BT_GATT_CHRC_WRITE_WITHOUT_RESP | BT_GATT_CHRC_READ,
+        BT_GATT_PERM_WRITE | BT_GATT_PERM_READ, mode_read, mode_write, NULL));
+
+static int pilot_status(const struct shell *sh, size_t argc, char **argv) {
+    int level = 0, subscribed = 0, online = 0;
+    if (active_profile == PILOT_SLOT) {
+        struct bt_conn *conn = zmk_ble_active_profile_conn();
+        if (conn) {
+            struct bt_conn_info info;
+            if (!bt_conn_get_info(conn, &info) && info.state == BT_CONN_STATE_CONNECTED) {
+                online = 1;
+                level = bt_conn_get_security(conn);
+                subscribed = ec34_hid_subscribed(conn);
+            }
+            bt_conn_unref(conn);
+        }
+    }
+    shell_print(sh, "slot=%d slot4=%s fd72_adv=%d links=%d mode_writes=%d mode_live=%d",
+                active_profile + 1, zmk_ble_profile_is_open(PILOT_SLOT) ? "free" :
+                (pilot_available() ? "bound" : "occupied"),
+                active_profile == PILOT_SLOT && advertising_status == ZMK_ADV_CONN,
+                (int)atomic_get(&links), (int)atomic_get(&writes), !!atomic_get(&hint_peer));
+    shell_print(sh, "accept=%d reject=%d waiting=%d complete=%d failed=%d last_level=%d sec_err=%d drop=%d",
+                (int)atomic_get(&accepted), (int)atomic_get(&rejects), (int)atomic_get(&waiting),
+                (int)atomic_get(&completions), (int)atomic_get(&failures), (int)atomic_get(&last_level),
+                (int)atomic_get(&sec_err), (int)atomic_get(&last_drop));
+    struct zmk_endpoint_instance ep = zmk_endpoint_get_selected();
+    bool routed = ep.transport == ZMK_TRANSPORT_BLE && ep.ble.profile_index == PILOT_SLOT;
+    shell_print(sh, "online=%d level=%d hid_ccc=%d route4=%d ready=%d queued=%d",
+                online, level, subscribed, routed, routed && online && level == BT_SECURITY_L4 && subscribed,
+                (int)atomic_get(&ec34_reports));
+    return 0;
+}
+SHELL_CMD_REGISTER(bolt, NULL, "Read EC34 FD72 pilot counters (no key data)", pilot_status);
