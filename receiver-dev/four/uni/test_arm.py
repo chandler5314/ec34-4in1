@@ -33,7 +33,7 @@ def run(name, *args):
     cpu.reg_write(UC_ARM_REG_SP,SP)
     cpu.reg_write(UC_ARM_REG_LR,STOP | 1)
     try:
-        cpu.emu_start(sym[name] | 1, STOP, count=800000)
+        cpu.emu_start(sym[name] | 1, STOP, count=2200000 if t.get("integrated") else 800000)
     except Exception:
         print("failure calling", name, "PC", hex(cpu.reg_read(UC_ARM_REG_PC)), "phase",get("phase"))
         raise
@@ -78,12 +78,22 @@ def mock(uc, addr, size, name):
             assert not t["queue"] and session > 1
             t["stale"] = False
             cpu.mem_write(b, bytes(8) + struct.pack("<I", session-1))
+        elif t.get("await_retry"):
+            # A failed keepalive is still due. The worker must poll input
+            # without blocking before the next attempt.
+            assert (c, d) == (0, 0)
+            t["await_retry"] = False
+            t["polled_retry"] = True
+            rc = -1
         elif t.get("idle_ms", 0) > 0:
             # Emulate the requested Zephyr queue timeout with a 32768 Hz clock.
             # No keyboard events arrive until this interval has passed.
             assert d == 0 and 0 < c <= 328
             wait = (c * 1000 + 16384) // 32768
             assert 1 <= wait <= 10
+            if t.get("jitter") and len(t["idle_ticks"]) == 1:
+                assert wait == 10
+                wait += 11  # wake at 21 ms instead of the requested 10 ms
             t["ms"] += wait
             t["idle_ms"] -= wait
             uc.reg_write(UC_ARM_REG_R0, 0xffffffff)
@@ -329,8 +339,10 @@ for connected in (False,True):
     assert get("last_error")==0 and t["pairs"]==0 and t["reserves"]==[12000]
     before = t["encrypted"].copy()
     assert run("diag_cmd",BIND,1,0)==0
-    assert len(t["shell"])==2 and before==t["encrypted"] and not get("command")
-    (first,counts),(second,loss) = t["shell"]
+    assert len(t["shell"])==3 and before==t["encrypted"] and not get("command")
+    (prefix,stats),(first,counts),(second,loss) = t["shell"]
+    assert prefix=="EC34D/3 keepalives=%u late=%u max_gap_ms=%u failed_gap_ms=%u hf_latched=%u\n"
+    assert stats == [0, 0, 0, 0, 0]
     assert first=="EC34D/1 uptime_ms=%u sessions=%u losses=%u recoveries=%u fast=%u offline=%u\n"
     assert counts == [t["ms"],2,1,1,1,0], counts
     assert second=="EC34D/1 last_ms=%u cause=%s rc=%d\n"
@@ -387,7 +399,7 @@ def memory_boundary(uc, addr, size, name):
         for i in range(7): put(a+i*4,STUB+0x100+i*4+1)
         put(a+28,sym["unifying_encrypt"] | 1)
     elif name == "ms":
-        rc=t["ms"]
+        rc=t["ms"] & 0xffffffff
     elif name == "available":
         rc=bool(t["reply"])
     elif name == "size":
@@ -421,6 +433,9 @@ def memory_boundary(uc, addr, size, name):
                 t["reply"]=bytes(response)
         elif get("phase") == ONLINE and b == 5:
             t["idle_ticks"].append(t["ms"])
+            if t.get("jitter") and len(t["idle_ticks"]) == 2:
+                t["await_retry"] = True
+                rc = 1
         elif b==22:
             t["key_up"]+=1
         else:
@@ -430,9 +445,10 @@ def memory_boundary(uc, addr, size, name):
     uc.reg_write(UC_ARM_REG_R0,int(rc))
     uc.reg_write(UC_ARM_REG_PC,uc.reg_read(UC_ARM_REG_LR))
 
-for missing, silence in ((None, 0), (0, 0), (1, 0), (2, 0), (None, 6000)):
+for missing, silence in ((None, 0), (0, 0), (1, 0), (2, 0), (None, 6000), (None, 300)):
     setup(integrated=True, heap=0x20020000, allocated=set(), reply=b"", step=0, key_up=0,
-          wake=0, lose_reply=missing, lost=False, idle_ms=silence, idle_ticks=[])
+          wake=0, lose_reply=missing, lost=False, idle_ms=silence, idle_ticks=[],
+          jitter=silence == 300, ms=0xfffff700 if silence == 6000 else 100)
     for i, name in enumerate(("send","read","available","size","address","channel","ms")):
         addr=STUB+0x100+i*4
         cpu.hook_add(UC_HOOK_CODE,memory_boundary,name,addr,addr)
@@ -450,11 +466,20 @@ for missing, silence in ((None, 0), (0, 0), (1, 0), (2, 0), (None, 6000)):
     if silence:
         times = t["idle_ticks"]
         assert len(times) > 1 and times[-1] - times[0] >= silence - 40
-        assert all(0 < y - x <= 20 for x, y in zip(times, times[1:]))
+        gaps = [y - x for x, y in zip(times, times[1:])]
+        stats = [get(k) for k in ("uni_keepalives","uni_late","uni_max_gap_ms","uni_failed_gap_ms")]
+        if t["jitter"]:
+            assert gaps[:2] == [21, 0] and all(g == 14 for g in gaps[2:]), gaps
+            assert t["polled_retry"] and not t["await_retry"]
+            assert stats == [len(times) - 1, 1, 21, 21], stats
+        else:
+            assert times[0] < 2**32 <= times[-1]
+            assert all(g == 14 for g in gaps), gaps
+            assert stats == [len(times), 0, 14, 0], stats
         assert get("attempts") == 1 and t["polls"] == 2
 print("PASS real device-side library in ARM image: synthetic replies, checksums, wake, encrypted releases, balanced allocations")
 print("PASS missing reply in each of three pairing rounds: no premature save, single retry and successful recovery")
-print("PASS 6 s simulated input silence: periodic keepalives, next neutral report, no re-pair")
+print("PASS 14 ms idle gap across uptime wrap, 21 ms late failure, immediate retry, no re-pair")
 
 # Run adapter + Nordic ESB initialization against isolated register RAM.
 # The peripheral model does not implement any over-air or interrupt activity.

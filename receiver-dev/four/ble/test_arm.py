@@ -82,7 +82,8 @@ def bt_call(uc, addr, size, name):
         slot = bytes(uc.mem_read(symbols["active_profile"], 1))[0]
         data["starts"].append(slot)
         # Inspect the actual data passed to Zephyr, including slot changes.
-        # Only FD72 is additional. The original keyboard and battery remain.
+        # The physical discovery window lists all 16-bit primary services
+        # except GAP/GATT. General advertisements use the original subset.
         opts = int.from_bytes(uc.mem_read(a + 4, 4), "little")
         assert opts & 0x4000b == 0x4000b
         fields = {}
@@ -92,7 +93,10 @@ def bt_call(uc, addr, size, name):
             fields[kind] = bytes(uc.mem_read(ptr, n))
         services = bytes.fromhex("12 18 0f 18") + (bytes.fromhex("72 fd") if slot == 3 else b"")
         limited = data.get("expect_limited", False) and slot == 3
-        assert fields == {1: bytes([5 if limited else 6]), 0x19: struct.pack("<H", 961), 2: services}
+        if limited:
+            services += bytes.fromhex("0a 18")
+        list_type = 3 if limited else 2
+        assert fields == {1: bytes([5 if limited else 6]), 0x19: struct.pack("<H", 961), list_type: services}
         intervals = struct.unpack("<II", uc.mem_read(a + 8, 8))
         assert intervals == ((48, 80) if limited else (160, 240)), (slot, intervals)
         assert sum(2 + len(v) for v in fields.values()) + 2 + len(b"SSY34") <= 31

@@ -38,6 +38,13 @@ static const char *const loss_names[] = {"none", "report", "tick", "overflow", "
 static atomic_t uni_sessions, uni_losses, uni_recoveries, uni_fast, uni_offline;
 static atomic_t uni_loss_at, uni_loss_cause, uni_loss_rc;
 #define FAST_RETRY_INTERVAL_MS 5000U
+#define IDLE_SEND_MS 14U
+BUILD_ASSERT(UNIFYING_DEFAULT_TIMEOUT_KEYBOARD == 20);
+/* Count first idle keepalive attempts only, excluding retransmissions and
+ * input. Gap spans the preceding successful send's return to tick entry,
+ * in whole uptime milliseconds. Late means at or past the 20 ms timeout.
+ * failed_gap_ms is the latest such first attempt returning TX_ERROR. */
+static atomic_t uni_keepalives, uni_late, uni_max_gap_ms, uni_failed_gap_ms;
 /* Only the highest verified pairing milestone, with no peer identifiers. */
 void ec34_pair_progress(int stage) {
     if (stage > atomic_get(&progress)) atomic_set(&progress, stage);
@@ -195,6 +202,10 @@ static struct unifying_interface iface;
 static struct unifying_ring_buffer tx, rx;
 static void *out_slots[8], *in_slots[8];
 static struct unifying_state link_state;
+static bool idle_maintenance(void) {
+    return link_state.timeout == UNIFYING_DEFAULT_TIMEOUT_KEYBOARD &&
+           unifying_ring_buffer_empty(&tx) && unifying_ring_buffer_empty(&rx);
+}
 static struct ec34_pair saved, scratch;
 static uint32_t counter, limit, deadline;
 static bool started, active, media_down;
@@ -344,8 +355,14 @@ static int run_session(bool *recovering, enum loss_cause *cause) {
             if (rc) { *cause = LOSS_OVERFLOW; return rc; }
             atomic_clear(&overrun);
         }
+        /* Only advance the empty-queue online schedule. Keep the timeout
+         * sent to the peer, pairing, HID++ work and report sends untouched. */
+        if (!failures && idle_maintenance()) {
+            link_state.next_transmit = link_state.previous_transmit + IDLE_SEND_MS;
+        }
         int32_t idle = (int32_t)(link_state.next_transmit - k_uptime_get_32());
-        if (k_msgq_get(&events, &next, K_MSEC(CLAMP(idle, 1, 10))) == 0) {
+        k_timeout_t wait = idle <= 0 ? K_NO_WAIT : K_MSEC(MIN(idle, 10));
+        if (k_msgq_get(&events, &next, wait) == 0) {
             if (next.session != session || atomic_get(&command) || usb_preferred() ||
                 atomic_get(&overrun)) continue;
             rc = send_frame(next);
@@ -353,7 +370,19 @@ static int run_session(bool *recovering, enum loss_cause *cause) {
             atomic_inc(&reports);
             failures = 0;
         }
+        if (atomic_get(&command) || usb_preferred()) break;
+        if (atomic_get(&overrun)) continue;
+        uint32_t now = k_uptime_get_32();
+        bool initial = !failures && (int32_t)(now - link_state.next_transmit) >= 0 &&
+                       idle_maintenance();
+        uint32_t gap = now - link_state.previous_transmit;
         rc = unifying_tick(&link_state);
+        if (initial && (!rc || rc == UNIFYING_TRANSMIT_ERROR)) {
+            atomic_inc(&uni_keepalives);
+            if (gap >= UNIFYING_DEFAULT_TIMEOUT_KEYBOARD) atomic_inc(&uni_late);
+            if (gap > (uint32_t)atomic_get(&uni_max_gap_ms)) atomic_set(&uni_max_gap_ms, gap);
+            if (rc) atomic_set(&uni_failed_gap_ms, gap);
+        }
         if (!ec34_radio_ok()) return -EIO;
         if (rc && ++failures >= 5) { *cause = LOSS_TICK; return rc; }
         if (!rc) failures = 0;
@@ -474,6 +503,10 @@ static int diag_cmd(const struct shell *sh, size_t argc, char **argv) {
     unsigned when = (unsigned)atomic_get(&uni_loss_at);
     int cause = atomic_get(&uni_loss_cause);
     int rc = atomic_get(&uni_loss_rc);
+    shell_print(sh, "EC34D/3 keepalives=%u late=%u max_gap_ms=%u failed_gap_ms=%u hf_latched=%u",
+                (unsigned)atomic_get(&uni_keepalives), (unsigned)atomic_get(&uni_late),
+                (unsigned)atomic_get(&uni_max_gap_ms), (unsigned)atomic_get(&uni_failed_gap_ms),
+                (unsigned)ec34_radio_hf_stale());
     shell_print(sh, "EC34D/1 uptime_ms=%u sessions=%u losses=%u recoveries=%u fast=%u offline=%u",
                 (unsigned)k_uptime_get_32(), (unsigned)atomic_get(&uni_sessions),
                 (unsigned)atomic_get(&uni_losses), (unsigned)atomic_get(&uni_recoveries),

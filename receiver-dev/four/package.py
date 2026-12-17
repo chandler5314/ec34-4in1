@@ -145,7 +145,7 @@ def release():
         damaged[pos-BASE+80]^=1
         exercise(damaged,other,[(0,record(5,mode))])
     print("PASS actual UF2 boot: empty, 0/1/2/3/4/6/8, both CRC fallbacks",flush=True)
-    tests=["selector/test_selector.py","ble/test_arm.py","uni/test_arm.py","test_journal.py",
+    tests=["selector/test_selector.py","ble/test_arm.py","ble/test_gatt_services.py","uni/test_arm.py","uni/test_hfclk.py","test_journal.py",
            "test_journal.py uni/build/zephyr/zmk.elf","test_switch.py",
            "../unifying/tests/library/run.py","../unifying/tests/storage/run.py"]
     log=simulate(tests)

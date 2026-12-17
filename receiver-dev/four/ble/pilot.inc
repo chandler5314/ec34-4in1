@@ -74,6 +74,16 @@ static const struct bt_data pilot_data[] = {
                   BT_UUID_16_ENCODE(BT_UUID_BAS_VAL), BT_UUID_16_ENCODE(0xfd72)),
 };
 
+/* Advertise our own complete set of 16-bit primary services during initial
+ * discovery. CSS 1.1 excludes GAP/GATT. The offline ELF audit checks the
+ * linked database so a new service cannot silently make the list incomplete.
+ * Keep ordinary profiles and the general advertisement unchanged. */
+BUILD_ASSERT(IS_ENABLED(CONFIG_BT_DIS) && IS_ENABLED(CONFIG_BT_BAS));
+static const struct bt_data pilot_services =
+    BT_DATA_BYTES(BT_DATA_UUID16_ALL, BT_UUID_16_ENCODE(BT_UUID_HIDS_VAL),
+                  BT_UUID_16_ENCODE(BT_UUID_BAS_VAL), BT_UUID_16_ENCODE(0xfd72),
+                  BT_UUID_16_ENCODE(BT_UUID_DIS_VAL));
+
 /* Only the physical selector arms this window. A restored boot profile and
  * bonded reconnects keep normal advertising. Switching and expiry are
  * serialized by the same selector worker. */
@@ -114,6 +124,7 @@ static int pilot_advertise(void) {
     static const uint8_t flags = BT_LE_AD_LIMITED | BT_LE_AD_NO_BREDR;
     if (atomic_get(&pilot_limited) && zmk_ble_profile_is_open(PILOT_SLOT)) {
         ad[0].data = &flags;
+        ad[2] = pilot_services;
         param.interval_min = 0x0030; /* 30 ms in 0.625 ms units */
         param.interval_max = 0x0050; /* 50 ms */
     }

@@ -42,6 +42,14 @@ $diag = @(
 )
 $diagFrame = ($diag -join $eol) + $eol
 Test-Ec34Frame Diagnostics $diagFrame $diag
+$idle = 'EC34D/2 idle_extra=32 idle_ok=25 idle_exhausted=7'
+Test-Ec34Frame Diagnostics ($idle + $eol + $diagFrame) (@($idle) + $diag)
+Test-Ec34Frame Diagnostics ($idle + ' unexpected' + $eol + $diagFrame) $diag
+Test-Ec34Frame Diagnostics ($idle + $eol) @()
+$gap = 'EC34D/3 keepalives=5432 late=0 max_gap_ms=17 failed_gap_ms=14 hf_latched=1'
+Test-Ec34Frame Diagnostics ($gap + $eol + $diagFrame) (@($gap) + $diag)
+Test-Ec34Frame Diagnostics ($gap.Replace('hf_latched=1','hf_latched=2') + $eol + $diagFrame) $diag
+Test-Ec34Frame Diagnostics ($gap + $eol) @()
 Test-Ec34Frame Diagnostics ($diagFrame.TrimEnd()) @()
 Test-Ec34Frame Diagnostics ($diagFrame.Replace('cause=tick','cause=invalid')) @()
 Test-Ec34Frame Diagnostics ($diagFrame.Replace('losses=2','losses=-2')) @()

@@ -2,11 +2,13 @@
 #include <errno.h>
 #include <string.h>
 #include <zephyr/kernel.h>
+#include <zephyr/init.h>
 #include <zephyr/drivers/clock_control.h>
 #include <zephyr/drivers/clock_control/nrf_clock_control.h>
 #include <zephyr/sys/atomic.h>
 #include <zephyr/sys/onoff.h>
 #include <esb.h>
+#include <hal/nrf_clock.h>
 #include <hal/nrf_radio.h>
 
 #include "unifying.h"
@@ -14,6 +16,31 @@
 
 BUILD_ASSERT(CONFIG_ESB_MAX_PAYLOAD_LENGTH == 32);
 BUILD_ASSERT(UNIFYING_ADDRESS_LEN == 5);
+
+/* On this nRF52840 build the selector enters with NVIC IRQs disabled.
+ * Before clk_init enables the shared POWER/CLOCK IRQ, discard a bootloader
+ * HFCLKSTARTED latch. Otherwise nrfx's anomaly 201 filter can consume it
+ * before Zephyr has a pending request, then ignore the real completion.
+ * Never run this from radio init/wake. Do not stop or start any clock. */
+#define EC34_HF_PREINIT_PRIORITY 29
+BUILD_ASSERT(IS_ENABLED(CONFIG_SOC_NRF52840) && IS_ENABLED(CONFIG_CLOCK_CONTROL_NRF));
+BUILD_ASSERT(EC34_HF_PREINIT_PRIORITY < CONFIG_CLOCK_CONTROL_INIT_PRIORITY);
+static bool inherited_hf_event;
+static int ec34_hf_preinit(void)
+{
+    nrf_clock_int_disable(NRF_CLOCK, NRF_CLOCK_INT_HF_STARTED_MASK);
+    inherited_hf_event = nrf_clock_event_check(NRF_CLOCK, NRF_CLOCK_EVENT_HFCLKSTARTED);
+    if (inherited_hf_event) {
+        nrf_clock_event_clear(NRF_CLOCK, NRF_CLOCK_EVENT_HFCLKSTARTED);
+    }
+    return 0;
+}
+SYS_INIT(ec34_hf_preinit, PRE_KERNEL_1, EC34_HF_PREINIT_PRIORITY);
+
+bool ec34_radio_hf_stale(void)
+{
+    return inherited_hf_event;
+}
 
 static struct onoff_manager *hfclk;
 static struct onoff_client hf_client;

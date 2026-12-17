@@ -78,6 +78,14 @@ function ConvertFrom-Ec34Status {
             # The new firmware prefixes a diagnostic line. Still read older
             # three-line builds, and never forward arbitrary shell output.
             $before = $i - $frame.Count
+            if ($Mode -eq 'Diagnostics' -and $before -ge 0 -and
+                $lines[$before] -cmatch "^EC34D/3 keepalives=$countPattern late=$countPattern max_gap_ms=$countPattern failed_gap_ms=$countPattern hf_latched=[01]$") {
+                return @($lines[$before]) + $frame
+            }
+            if ($Mode -eq 'Diagnostics' -and $before -ge 0 -and
+                $lines[$before] -cmatch "^EC34D/2 idle_extra=$countPattern idle_ok=$countPattern idle_exhausted=$countPattern$") {
+                return @($lines[$before]) + $frame
+            }
             if ($Mode -eq 'Bolt' -and $before -ge 0 -and
                 $lines[$before] -cmatch "^EC34B/2 adv_err=$num save_err=$num mode_reads=$num mode_err=$num cause=[0-6] key_err=$num bond=[01]$") {
                 return @($lines[$before]) + $frame

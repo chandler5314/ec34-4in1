@@ -20,6 +20,19 @@ PASS: linked advertising fields, 31-byte budget, keyboard appearance, FD72 only 
 PASS: explicit limited discovery, expiry, retry, ordinary and bonded profile guards
 No device or RF test performed
 
+### ble/test_gatt_services.py
+Primary 0x1801, 8 attributes
+Primary 0x1800, 7 attributes
+Primary 0x180F, 5 attributes
+Primary 0x180A, 7 attributes
+Primary 0x1812, 15 attributes
+Primary 0xFD72, 3 attributes
+Complete 16-bit list excluding GAP and GATT: 180A 180F 1812 FD72
+Full-list advertising cost with EC34: 23/31 bytes
+Full-list advertising cost with SSY34: 24/31 bytes
+Base pilot_data AD type 0x02: 1812 180F FD72
+PASS: static GATT inventory and full-list size, no RF test
+
 ### uni/test_arm.py
 PASS USB/GET_REPORT isolation, HID snapshots, held-key transition and overflow purge
 PASS Fn pairing hold guard, cancellation and output selection
@@ -37,9 +50,14 @@ PASS failed counter reservation disables wireless transmission
 All checks use emulated CPU and transport stubs, no receiver is involved.
 PASS real device-side library in ARM image: synthetic replies, checksums, wake, encrypted releases, balanced allocations
 PASS missing reply in each of three pairing rounds: no premature save, single retry and successful recovery
-PASS 6 s simulated input silence: periodic keepalives, next neutral report, no re-pair
+PASS 14 ms idle gap across uptime wrap, 21 ms late failure, immediate retry, no re-pair
 PASS Nordic ESB initial setup and idle/wake paths in register RAM, clock requests stubbed
 PASS in-memory ESB transaction setup: primary pipe, address conversion, channel, DPL, CRC, busy guard
+
+### uni/test_hfclk.py
+PASS negative control: stale IRQ without cleanup reproduces timeout and stalled retry
+PASS pre-kernel order, HF-only cleanup, fresh and inherited latches, shared refs and wake
+PASS deadline completion, timeout cancellation, late IRQ and subsequent clock acquisition
 
 ### test_journal.py
 PASS test_modes
