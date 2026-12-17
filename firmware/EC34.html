@@ -3,7 +3,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
-<title>EC34 · 四模快捷键与输入检查</title>
+<title>EC34 · 第十九版四模快捷键与输入检查</title>
 <style>
 *{box-sizing:border-box}body{margin:0;color:#152d2a;background:#f5f6f0;font:16px/1.65 system-ui,"Microsoft YaHei",sans-serif}
 main{max-width:1020px;margin:auto;padding:32px 20px}header{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #bbc9c1;padding-bottom:17px}
@@ -13,30 +13,38 @@ h1,h2,p{margin:0}h1{font-size:26px;letter-spacing:-.4px}header small,.muted{colo
 kbd{display:flex;align-items:center;justify-content:center;flex-direction:column;gap:3px;border-radius:7px;box-shadow:0 3px #0002;background:#fff;color:#233a33;font:600 21px/1.2 system-ui;height:65px}kbd span{font-size:13px;font-weight:500}.bt{background:#dbe7ff;color:#133865}.bolt{background:#116654;color:white}.uni{background:#ffe3c2;color:#804213}.boot{color:#833631;background:#ffecea}.double{grid-row:span 2;height:auto}.wide{grid-column:span 2}.sub{font-size:14px}.steps{padding:0 0 0 22px}li{margin-bottom:13px}.rule{padding:14px 0;border-top:1px solid #bccac1}.test{background:#fff;padding:20px;border-radius:12px;border:1px solid #c7d4cc}
 button{font:inherit;color:white;background:#135e4f;border:0;border-radius:8px;padding:12px 24px;cursor:pointer}button:focus-visible,#pad:focus{outline:3px solid #429880;outline-offset:4px}#pad{margin:14px 0;border-radius:8px;display:flex;gap:8px}#pad b{padding:10px 14px;border:1px solid #c9d6d2;border-radius:7px}.down{background:#ffe3c2}.ok{color:white;background:#166b58}#state{min-height:30px;margin-top:12px;font-weight:600}footer{padding-top:18px}
 @media(max-width:760px){.cols{grid-template-columns:1fr;gap:12px}header{display:block}main{padding:18px 14px}}@media print{.test{display:none}.cols{grid-template-columns:1fr 1fr}body{background:white}}
+.intro{margin-top:17px}.board{margin-top:18px;background:#d5ddd9;display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px;padding:14px;border-radius:18px}.board kbd{font-size:clamp(14px,2.5vw,20px)}.board .fn{background:#193c50;color:#fff}.board .usb{background:#def0cc;color:#304f22}.board .auto{background:#ebe4fb;color:#50397a}.cols p{font-size:15px;margin-bottom:14px}.cols h2{color:#115f54}.warning{padding:12px;color:#752d22;background:#ffebe4;border-radius:8px}.rule{margin:10px 0}.double{min-height:130px}.board kbd span{text-align:center}
+@media(max-width:640px){main{padding:15px 10px}.board{gap:4px;padding:6px;border-radius:10px}.board kbd{font-size:12px;height:54px}.board kbd span{font-size:10px}.board .double{height:auto;min-height:106px}#pad b{padding:7px}h1{font-size:21px}}
+@page{size:A4;margin:13mm}
+@media print{*{-webkit-print-color-adjust:exact;print-color-adjust:exact}main{padding:0}body{font-size:13px}footer,.test{display:none}.board kbd{height:56px}.board .double{height:auto;min-height:111px}.cols{margin:20px 0 0;gap:20px}.cols p,.rule{font-size:13px}.cols h2{font-size:16px}header small{font-size:11px}}
 </style>
 <main>
-<header><h1>EC34 · 四模快捷键</h1><small>单份 UF2　/　离线检查页</small></header>
-<div class="cols">
-<section><h2>按住 Fn，再轻按小键盘数字</h2>
-<p class="sub muted">Fn 在顶行左起第二个。切换时先松开其他按键。</p>
-<div class="keys">
-<kbd>Num</kbd><kbd>÷</kbd><kbd>×</kbd><kbd>−</kbd>
-<kbd>7</kbd><kbd>8<span>自动</span></kbd><kbd class="uni">9<span>优联配对</span></kbd><kbd class="double">＋</kbd>
-<kbd class="bolt">4<span>Bolt</span></kbd><kbd class="boot">5<span>刷机盘</span></kbd><kbd class="uni">6<span>优联</span></kbd>
-<kbd class="bt">1<span>蓝牙 1</span></kbd><kbd class="bt">2<span>蓝牙 2</span></kbd><kbd class="bt">3<span>蓝牙 3</span></kbd><kbd class="double">Enter</kbd>
-<kbd class="wide">0<span>USB</span></kbd><kbd>·</kbd>
-</div>
-<p class="sub">第一次用优联，先 Fn + 6，等键盘重启。接收器进入添加设备后，同时按住 Fn + 9 三秒。以后只需 Fn + 6。</p>
+<header><h1>EC34 · 第十九版四模快捷键</h1><small>单份 UF2　/　离线检查页</small></header>
+<section class="intro">
+<p>先按住顶行左起第二个 <strong>Fn</strong>，再点按图中对应键。松开数字键，再松开 Fn。切入或离开优联要等几秒。</p>
 </section>
-<section><h2>首次连接 Bolt</h2>
-<ol class="steps">
-<li>旧固件下不要按 Fn + 0 或 Fn + 小数点，以免清除绑定。用数据线连接键盘，Fn + 5 进入原来的引导盘。只复制 <strong>EC34-4in1.uf2</strong>。重启后先按 Fn + 0 检查 USB。</li>
-<li>在 Logi Web Connect 或 Options+ 中选择绿色 Bolt 接收器并添加设备。在 EC34 按 <strong>Fn + 4</strong>，然后松开 Fn。搜索超时可重新添加设备，再按一次 Fn + 4。</li>
-<li>接收器界面给出六位码且键盘进入输入状态后，直接在 EC34 上敲六个数字，最后按小键盘 Enter。保留开头的 0。退格清空，Esc 取消。</li>
-<li>完成配对再使用下方检查区。拔掉接收器时应该停止输入，重新插入后应能再次完成检查。</li>
-</ol>
-<p class="rule sub muted">切入或离开优联会短暂重启。Fn + 8 恢复 USB / 蓝牙自动选择。遇到问题时先用 Fn + 0 返回 USB。更多排错见同目录 README.md。</p>
+<section class="board" aria-label="EC34 键位图。上方为原键，下方为按住 Fn 时的功能">
+<kbd>Esc</kbd><kbd class="fn">Fn<span>按住</span></kbd><kbd>计算器</kbd><kbd>=</kbd><kbd>(</kbd><kbd>)</kbd><kbd>⌫</kbd>
+<kbd>Ins</kbd><kbd>Home</kbd><kbd>PgUp</kbd><kbd>Num</kbd><kbd>÷</kbd><kbd>×</kbd><kbd>−</kbd>
+<kbd>Del<span>独立删除</span></kbd><kbd>End</kbd><kbd>PgDn</kbd><kbd>7<span>原键</span></kbd><kbd class="auto">8<span>自动</span></kbd><kbd class="uni">9<span>优联配对</span></kbd><kbd class="double">＋</kbd>
+<i></i><i></i><i></i><kbd class="bt">4<span>蓝牙 1</span></kbd><kbd class="bt">5<span>蓝牙 2</span></kbd><kbd class="bt">6<span>蓝牙 3</span></kbd>
+<i></i><kbd>↑<span>方向上</span></kbd><i></i><kbd class="uni">1<span>优联</span></kbd><kbd class="bolt">2<span>Bolt</span></kbd><kbd class="usb">3<span>USB 有线</span></kbd><kbd class="double boot">Enter<span>三键刷机</span></kbd>
+<kbd>←<span>静音</span></kbd><kbd>↓<span>音量减</span></kbd><kbd>→<span>音量加</span></kbd><kbd class="wide fn">0<span>查询模式</span></kbd><kbd class="boot">. / Del<span>长按清槽</span></kbd>
+</section>
+<div class="cols">
+<section><h2>短按查询 · Fn + 0</h2>
+<p>蓝灯闪几下，就是当前选择的数字。优联闪 1 下，Bolt 闪 2 下，USB 闪 3 下，蓝牙槽 1–3 分别闪 4–6 下，自动模式闪 8 下。提示的是选择的模式，设备是否在线以实际输入为准。</p>
+<h2>日常连接</h2>
+<p>两个接收器和数据线可同时插着。已配对只需 Fn + 1 或 Fn + 2，电脑通过 USB 接线时也可使用无线模式。Fn + 8 恢复 USB 与普通蓝牙自动选择。</p>
+</section>
+<section>
+<h2>维护操作 · 先按 Fn</h2>
+<p><strong>进入刷机盘</strong>　接好数据线，按住 Fn 和小键盘 Enter，再加右下角 . / Del，三键一起按满 <strong>2 秒</strong>。出现引导盘后松手。此时还没写入固件。</p>
+<p class="warning"><strong>仅清一个普通蓝牙槽</strong>　先选 Fn + 4、5 或 6。核对闪灯后，单独按住 Fn + 右下角 . / Del 满 <strong>3 秒</strong> 再松开。清除后转 USB。此操作不可撤销。左侧 Del 无此功能。Bolt 和优联受保护。</p>
 </section></div>
+<div class="rule sub">
+<strong>首次配对</strong>　优联模式下，让接收器搜索，再按住 Fn + 9 满 3 秒。Bolt 空槽用 Fn + 2 开启发现，显示六位码且灯快闪后，用小键盘输入数字并按 Enter。已有绑定无需重配。第十八版升级时仍用旧的 Fn + 5 进入引导盘。
+</div>
 <section class="test">
 <h2>检查小键盘的按下与松开</h2>
 <p class="sub muted">请先完成配对，不要在这里输入验证码。点击开始，松开 Fn，依次轻按 1、2、3、0、Enter。页面只在下方区域获得焦点时检查这五个物理键，不保存或上传输入。</p>
@@ -71,3 +79,4 @@ pad.onkeyup=e=>{
 };
 </script>
 </html>
+

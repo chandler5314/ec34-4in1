@@ -52,9 +52,9 @@
                &trans  &trans       &trans       &trans       &trans       &trans       &trans
                &trans  &trans       &trans       &trans       &trans       &trans       &trans
                &trans  &trans       &trans       &trans       &ec_mode 8   &ecu 1      &trans
-                                                 &ec_mode 4   &bootloader  &ec_mode 6
-                       &trans                    &ec_mode 1   &ec_mode 2   &ec_mode 3   &trans
-               &kp C_MUTE &kp C_VOL_DN &kp C_VOL_UP &ec_mode 0 &none
+                                                 &ec_mode 1   &ec_mode 2   &ec_mode 3
+                       &trans                    &ec_mode 6   &ec_mode 4   &ec_mode 0   &none
+               &kp C_MUTE &kp C_VOL_DN &kp C_VOL_UP &ec_mode 19 &none
             >;
         };
     };

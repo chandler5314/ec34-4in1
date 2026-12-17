@@ -45,10 +45,20 @@ def examine(kind):
     fn=re.search(r'FN_layer\s*\{\s*bindings = < (.*?) >;',dts).group(1)
     bindings=[s.strip() for s in fn.split("&")[1:]]
     assert len(bindings)==34
-    for index,command in {18:"ec_mode 0x8",19:"none" if ble else "ecu 0x1",21:"ec_mode 0x4",
-        22:"bootloader",23:"ec_mode 0x6",25:"ec_mode 0x1",26:"ec_mode 0x2",27:"ec_mode 0x3",
-        32:"ec_mode 0x0"}.items():
-        assert bindings[index]==command,(index,bindings[index])
+    # 0..9 on the physical keypad, independent of current transport.
+    # The boot chord uses position events. Neither secondary key may
+    # emit a report on the Fn layer or invoke a one-key bootloader.
+    expected=["trans"] * 34
+    for index,command in {
+        18:"ec_mode 0x8", 19:"none" if ble else "ecu 0x1",
+        21:"ec_mode 0x1", 22:"ec_mode 0x2", 23:"ec_mode 0x3",
+        25:"ec_mode 0x6", 26:"ec_mode 0x4", 27:"ec_mode 0x0",
+        28:"none", 29:"kp 0xc00e2", 30:"kp 0xc00ea", 31:"kp 0xc00e9",
+        32:"ec_mode 0x13", 33:"none",
+    }.items():
+        expected[index]=command
+    for index,(actual,want) in enumerate(zip(bindings,expected)):
+        assert actual==want,(kind,index,actual,want)
     original=ROOT.parents[1]/"ec34-review/v2-source/config"
     scanner="tako_drivers/kscan/kscan_gpio_ec.c"
     for f in (scanner,"boards/shields/tako/tako.dtsi"):

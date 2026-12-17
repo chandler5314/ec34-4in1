@@ -4,18 +4,10 @@
 List matching USB CDC ports, or read EC34 keyboard status on one chosen port.
 .EXAMPLE
 .\read-status.ps1 -List
-.EXAMPLE
-.\read-status.ps1 -Mode Four -Port COM7
-.EXAMPLE
-.\read-status.ps1 -Mode Unifying -Port COM7 -Count 3
-.EXAMPLE
-.\read-status.ps1 -Mode Diagnostics -Port COM7
-.EXAMPLE
-.\read-status.ps1 -Mode Bolt -Port COM8
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('Unifying', 'Bolt', 'Four', 'Diagnostics')] [string] $Mode,
+    [ValidateSet('Unifying', 'Bolt', 'Four', 'Diagnostics','Att','Post')] [string] $Mode,
     [ValidatePattern('\ACOM[1-9][0-9]{0,4}\z')] [string] $Port,
     [ValidateRange(1, 30)] [int] $Count = 1,
     [switch] $List
@@ -52,6 +44,20 @@ function ConvertFrom-Ec34Status {
             "^EC34D/1 uptime_ms=$countPattern sessions=$countPattern losses=$countPattern recoveries=$countPattern fast=$countPattern offline=$countPattern$"
             "^EC34D/1 last_ms=$countPattern cause=(none|report|tick|overflow|radio) rc=$num$"
         )
+    } elseif ($Mode -eq 'Post') {
+        $cnt='[0-9]{1,10}'
+        $patterns=@(
+            "^EC34P/1 n=$cnt r=$cnt w=$cnt op=$cnt h=$cnt errors=$cnt end=$cnt err=$cnt eop=$cnt eh=$cnt$"
+            "^EC34P/1 gatt=$cnt gap=$cnt bas=$cnt dis=$cnt hid=$cnt fd72=$cnt dir=[01] tries=$cnt drc=$num$"
+            "^EC34P/1 info=$cnt map=$cnt ref=$cnt input=$cnt ccc=$cnt dr=$cnt fr=$cnt fw=$cnt rx6=$cnt len6=$cnt$"
+        )
+    } elseif ($Mode -eq 'Att') {
+        $cnt='[0-9]{1,10}'
+        $patterns=@(
+            "^EC34A/1 mtu=$cnt info=$cnt find=$cnt type=$cnt read=$cnt blob=$cnt group=$cnt write=$cnt cmd=$cnt multi=$cnt$"
+            "^EC34A/1 gatt=$cnt gap=$cnt bas=$cnt dis=$cnt hid=$cnt fd72=$cnt var=$cnt prep=$cnt exec=$cnt$"
+            "^EC34A/1 op=$cnt handle=$cnt notfound=$cnt errors=$cnt err_op=$cnt err=$cnt opened=$cnt pnp=$cnt mode=$cnt seen=$cnt kind=$cnt post=$cnt$"
+        )
     } elseif ($Mode -eq 'Bolt') {
         $patterns = @(
             "^slot=[0-9]{1,2} slot4=(free|bound|occupied) fd72_adv=[01] links=$num mode_writes=$num mode_live=[01]( limited=[01])?$"
@@ -82,6 +88,9 @@ function ConvertFrom-Ec34Status {
                 $lines[$before] -cmatch "^EC34D/3 keepalives=$countPattern late=$countPattern max_gap_ms=$countPattern failed_gap_ms=$countPattern hf_latched=[01]$") {
                 if ($before -ge 1 -and
                     $lines[$before - 1] -cmatch "^EC34D/4 short=$countPattern last_out_ms=$countPattern max_out_ms=$countPattern total_out_ms=$countPattern$") {
+                    if ($before -ge 2 -and $lines[$before-2] -cmatch "^EC34D/5 same_try=$countPattern same_ack=$countPattern same_miss=$countPattern$") {
+                        return @($lines[$before-2], $lines[$before-1], $lines[$before]) + $frame
+                    }
                     return @($lines[$before - 1], $lines[$before]) + $frame
                 }
                 return @($lines[$before]) + $frame
@@ -92,6 +101,9 @@ function ConvertFrom-Ec34Status {
             }
             if ($Mode -eq 'Bolt' -and $before -ge 0 -and
                 $lines[$before] -cmatch "^EC34B/2 adv_err=$num save_err=$num mode_reads=$num mode_err=$num cause=[0-6] key_err=$num bond=[01]$") {
+                if ($before -ge 1 -and $lines[$before - 1] -cmatch "^EC34I/1 private=[01] ready=[01] err=$num requested=[01] offered=[01] layout=$num$") {
+                    return @($lines[$before - 1], $lines[$before]) + $frame
+                }
                 return @($lines[$before]) + $frame
             }
             return $frame
@@ -117,6 +129,8 @@ $query = switch ($Mode) {
     'Four'     { "ec34`r" }
     'Unifying' { "ec34u`r" }
     'Diagnostics' { "ec34diag`r" }
+    'Att'     { "ec34att`r" }
+    'Post'    { "ec34post`r" }
     'Bolt'     { "bolt`r" }
     default    { throw 'Unknown mode.' }
 }

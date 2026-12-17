@@ -1,0 +1,107 @@
+Selector in UF2 checked with empty journal, modes 0/1/2/3/4/6/8 and both CRC fallbacks.
+### selector/test_selector.py
+PASS synthetic selector: journal, CRC, bounds, fallback, WFI, VTOR, MSP and masks
+
+### ../../ec34-review/gatt-private/generated/test_trial_arm.py
+PASS: image at 0x28000, normal BLE uses no-input callbacks, Bolt uses private keyboard callbacks
+PASS: no automatic creation, foreign identity/partial rows refused, creation error, marker, reboot and orphan guard
+PASS: ordinary slots 1-3 accept bonded L2, suppress PIN, reject overwrites and block switch during pairing
+PASS: USB preference preserved, slot 4 has no USB fallback, FD72 accepts pre-pair write permission
+PASS: slot 4 blanks USB keyboard and consumer GET_REPORT + interrupt IN, inactive GATT readers refused
+PASS: physical window, four reads on same link, reset and SC protection
+PASS: public EC34 revision/model, prefix, write-only mode and unpaired notice denial
+PASS: PnP ID uses USB-IF source, prefix reads, mode write and specific rejection diagnostics
+PASS: physical slot selection, occupied slot, mode shape, peer isolation and pairing policy
+PASS: peer failure with 0-6 digits clears input, ignores stale Enter and permits fresh pairing
+PASS: keypad digits 0-9, waiting indicator, leading zeros, early Enter, Delete/Backspace, extra digit, Escape, keypress notices and reference release
+PASS: L3 refused, slot storage failure remains unbound, retry commits L4 slot metadata
+PASS: separate selected L4 status, length, offset and L3 denial
+PASS: sixth notice gated by live L4, bond, route and status, flags and length limits, one per status, reset
+PASS: actual linked ATT L4 counters, denial on L3 and missing bond, CCC, discovery terminator
+PASS: matching stored Bolt peer requests L4 on reconnect, other addresses and absent bonds do not
+PASS: authenticated fourth 7-byte keyboard, filtered media ID3, old media cache suppression, map and reads
+PASS: keyboard and consumer queues enforce per-slot levels, preserve original targets and drop stale input
+PASS: real mode selector, auto fallback, temporary inhibit, USB restoration and occupied-slot rollback
+PASS: Fn+2 retries advertising, failed switches roll back, ordinary slots persist before reset
+PASS: linked advertising fields, 31-byte budget, keyboard appearance, FD72 only on slot four
+PASS: own DIS product and dynamic local name in FD72 scan response, two legacy budgets and power field
+PASS: limited UUID order HID/FD72/BAS/DIS, unchanged general and ordinary advertisements
+PASS: explicit limited discovery, expiry, retry, ordinary and bonded profile guards
+No device or RF test performed
+PASS: ID0 legacy static, ID1 private, independent directed and undirected advertising
+
+### ble/test_gatt_services.py
+Primary 0x1801, 8 attributes
+Primary 0x1800, 7 attributes
+Primary 0x180F, 5 attributes
+Primary 0x180A, 7 attributes
+Primary 0x1812, 15 attributes
+Primary 0xFD72, 13 attributes
+Complete 16-bit list excluding GAP and GATT: 180A 180F 1812 FD72
+Full-list advertising cost with EC34: 23/31 bytes
+Full-list advertising cost with SSY34: 24/31 bytes
+Base pilot_data AD type 0x02: 1812 180F FD72
+PASS: static GATT inventory and full-list size, no RF test
+
+### ../../ec34-review/gatt-private/generated/test_trial_uni.py
+PASS USB/GET_REPORT isolation, HID snapshots, held-key transition and overflow purge
+PASS Fn pairing hold guard, cancellation and output selection
+PASS no unsolicited pairing, USB muted during Unifying boot and unpaired inactivity
+PASS aborted pairing keeps stored association, quiesces before changing engines
+PASS pairing timeout keeps previous slot and reconnects only if already bound
+PASS failed first pairing save never starts a session
+PASS simulated successful association, pre-reserve, online, key-up, pause
+PASS battery and wired reconnect, HF clock released during backoff, counter discipline
+PASS immediate retry after online loss, stale frames rejected, read-only ec34diag output
+PASS five failed keepalives, one immediate retry then 500 ms sleeps, retained original loss
+PASS 5 s fast-retry rate limit, including 32-bit uptime wrap
+PASS repeated loss waits 20 ms, pre-online failures wait 500 ms, outage accounting across wrap
+PASS intentional switch cancels unfinished outage, completed total saturates
+PASS unhealthy radio remains fail-closed, no accelerated retry
+PASS failed counter reservation disables wireless transmission
+All checks use emulated CPU and transport stubs, no receiver is involved.
+PASS real device-side library in ARM image: synthetic replies, checksums, wake, encrypted releases, balanced allocations
+PASS missing reply in each of three pairing rounds: no premature save, single retry and successful recovery
+PASS 14 ms idle gap across uptime wrap, 21 ms late failure, immediate retry, no re-pair
+PASS same-channel idle retry, hopping after miss, five-call cap, 20 ms boundary, input, cancel, radio fault
+PASS Nordic ESB initial setup and idle/wake paths in register RAM, clock requests stubbed
+PASS in-memory ESB transaction setup: primary pipe, address conversion, channel, DPL, CRC, busy guard
+
+### uni/test_hfclk.py
+PASS negative control: stale IRQ without cleanup reproduces timeout and stalled retry
+PASS pre-kernel order, HF-only cleanup, fresh and inherited latches, shared refs and wake
+PASS deadline completion, timeout cancellation, late IRQ and subsequent clock acquisition
+
+### test_journal.py
+PASS test_modes
+PASS test_integrity
+PASS test_failures
+PASS test_rollover
+PASS ARM journal: 0xe8000..0xea000 only, 769 changes, 3 page switches
+
+### test_journal.py uni/build/zephyr/zmk.elf
+PASS test_modes
+PASS test_integrity
+PASS test_failures
+PASS test_rollover
+PASS ARM journal: 0xe8000..0xea000 only, 769 changes, 3 page switches
+
+### ../../ec34-review/gatt-private/test_switch_v19.py
+PASS: physical Fn+0 release only, no route/flash/pairing changes, retained media keys
+PASS: linked Fn bindings, read-only status, idle, held keys and queue guards
+PASS: delayed BLE / USB fallback, profile changes, slot conflicts and flash rollback
+PASS: 120 s discovery, refresh, expiry, slot guards, failed requests and 1 s retries
+PASS: Unifying park, failed save, resume and successful retry
+PASS: 6 round trips via simulated warm reset, no hardware or radio
+
+### ../unifying/tests/library/run.py
+PASS ring capacity, order, front/back wrap, empty
+PASS address error and no-receiver pairing return cleanly
+PASS dropped ACK retains one retry, reconnect after clearing stale work
+PASS unsupported HID++ request returns an error with a valid final checksum
+PASS full client queue, pending timeout only committed on ACK, buffer cleanup
+PASS cancelled wait and ACK-without-response deadline, including wrap
+PASS first tick at late uptime, deadline and 32-bit rollover
+
+### ../unifying/tests/storage/run.py
+PASS: storage restart, integrity, write recovery, overflow and settings isolation
