@@ -21,7 +21,7 @@ $bolt = @(
 )
 $detail = 'EC34B/2 adv_err=-12 save_err=-5 mode_reads=1 mode_err=0 cause=2 key_err=0 bond=0'
 $uni = @(
-    'EC34U/1 state=connect saved=1 usb=1 force=1 err=0 pair_rc=-110 attempts=7'
+    'EC34U/1 state=connect saved=1 usb=1 force=1 err=0 pair_rc=-116 attempts=7'
     'EC34U/1 stage=4 radio=1 acks=3 reports=0 overflow=0'
 )
 $general = 'EC34F/1 engine=ble mode=4 saved=4 slot=4 usb=1 output=0 ready=1 busy=0 err=0'

@@ -62,6 +62,17 @@ def mock(uc, addr, size, name):
         t["queue"].clear()
     elif name == "z_impl_k_msgq_get":
         assert get("phase") == ONLINE
+        if t.get("idle_ms", 0) > 0:
+            # Emulate the requested Zephyr queue timeout with a 32768 Hz clock.
+            # No keyboard events arrive until this interval has passed.
+            assert d == 0 and 0 < c <= 328
+            wait = (c * 1000 + 16384) // 32768
+            assert 1 <= wait <= 10
+            t["ms"] += wait
+            t["idle_ms"] -= wait
+            uc.reg_write(UC_ARM_REG_R0, 0xffffffff)
+            uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
+            return
         t["polls"]+=1
         if t["polls"] == 1:
             assert get("wait_release") == 0
@@ -328,6 +339,8 @@ def memory_boundary(uc, addr, size, name):
                 response[2]=[1,2,6][i]
                 response[-1]=(-sum(response))&255
                 t["reply"]=bytes(response)
+        elif get("phase") == ONLINE and b == 5:
+            t["idle_ticks"].append(t["ms"])
         elif b==22:
             t["key_up"]+=1
         else:
@@ -337,9 +350,9 @@ def memory_boundary(uc, addr, size, name):
     uc.reg_write(UC_ARM_REG_R0,int(rc))
     uc.reg_write(UC_ARM_REG_PC,uc.reg_read(UC_ARM_REG_LR))
 
-for missing in (None, 0, 1, 2):
+for missing, silence in ((None, 0), (0, 0), (1, 0), (2, 0), (None, 6000)):
     setup(integrated=True, heap=0x20020000, allocated=set(), reply=b"", step=0, key_up=0,
-          wake=0, lose_reply=missing, lost=False)
+          wake=0, lose_reply=missing, lost=False, idle_ms=silence, idle_ticks=[])
     for i, name in enumerate(("send","read","available","size","address","channel","ms")):
         addr=STUB+0x100+i*4
         cpu.hook_add(UC_HOOK_CODE,memory_boundary,name,addr,addr)
@@ -354,8 +367,14 @@ for missing in (None, 0, 1, 2):
     assert (t["step"],t["wake"],t["key_up"])==(7,1,3),t
     assert get("parked")==1 and get("progress")==6 and get("reports")==1
     assert len(t["reserves"])==1 and get("counter")==t["reserves"][0]+3
+    if silence:
+        times = t["idle_ticks"]
+        assert len(times) > 1 and times[-1] - times[0] >= silence - 40
+        assert all(0 < y - x <= 20 for x, y in zip(times, times[1:]))
+        assert get("attempts") == 1 and t["polls"] == 2
 print("PASS real device-side library in ARM image: synthetic replies, checksums, wake, encrypted releases, balanced allocations")
 print("PASS missing reply in each of three pairing rounds: no premature save, single retry and successful recovery")
+print("PASS 6 s simulated input silence: periodic keepalives, next neutral report, no re-pair")
 
 # Run adapter + Nordic ESB initialization against isolated register RAM.
 # The peripheral model does not implement any over-air or interrupt activity.

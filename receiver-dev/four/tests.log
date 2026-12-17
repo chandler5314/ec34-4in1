@@ -32,6 +32,7 @@ PASS failed counter reservation disables wireless transmission
 All checks use emulated CPU and transport stubs, no receiver is involved.
 PASS real device-side library in ARM image: synthetic replies, checksums, wake, encrypted releases, balanced allocations
 PASS missing reply in each of three pairing rounds: no premature save, single retry and successful recovery
+PASS 6 s simulated input silence: periodic keepalives, next neutral report, no re-pair
 PASS Nordic ESB initial setup and idle/wake paths in register RAM, clock requests stubbed
 PASS in-memory ESB transaction setup: primary pipe, address conversion, channel, DPL, CRC, busy guard
 
@@ -59,6 +60,7 @@ PASS: 6 round trips via simulated warm reset, no hardware or radio
 PASS ring capacity, order, front/back wrap, empty
 PASS address error and no-receiver pairing return cleanly
 PASS dropped ACK retains one retry, reconnect after clearing stale work
+PASS unsupported HID++ request returns an error with a valid final checksum
 PASS full client queue, pending timeout only committed on ACK, buffer cleanup
 PASS cancelled wait and ACK-without-response deadline, including wrap
 PASS first tick at late uptime, deadline and 32-bit rollover

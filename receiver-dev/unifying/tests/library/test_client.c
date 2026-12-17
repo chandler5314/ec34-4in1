@@ -23,6 +23,7 @@ static uint8_t unused_addr[UNIFYING_ADDRESS_LEN], unused_key[UNIFYING_AES_BLOCK_
 static uint32_t now, deadline;
 static unsigned calls, iterations, time_reads, size_reads, input_reads;
 static bool drop_ack, invalid_address;
+static bool check_hidpp_error;
 
 /* Test time advances only on calls into the wait hook or explicit test steps.
  * Bound unexpected loops even if a change accidentally removes the hook. */
@@ -42,6 +43,15 @@ bool ec34_continue(void) {
 
 static uint8_t discard(const uint8_t *data, uint8_t len) {
     assert(data && len && len <= UNIFYING_MAX_PAYLOAD_LEN);
+    if (check_hidpp_error) {
+        struct unifying_hidpp_1_0_short reply;
+        assert(len == UNIFYING_HIDPP_1_0_SHORT_LEN);
+        assert(!unifying_checksum_verify(data, len));
+        unifying_hidpp_1_0_short_unpack(&reply, data);
+        assert(reply.sub_id == UNIFYING_HIDPP_1_0_SUB_ID_ERROR_MSG);
+        assert(reply.params[0] == UNIFYING_HIDPP_1_0_SUB_ID_GET_REGISTER);
+        assert(reply.params[2] == UNIFYING_HIDPP_1_0_ERROR_INVALID_SUBID);
+    }
     ++calls;
     assert(calls < FAILSAFE);
     return drop_ack ? 1 : 0;
@@ -201,10 +211,32 @@ static void test_tick(uint32_t start) {
     end();
 }
 
+/* Regression for decrazyo/unifying#5. Exercise the public tick path using
+ * an in-memory query. The response must remain an error, with a fresh checksum. */
+static void test_hidpp_reply(void) {
+    begin(200, 300);
+    struct unifying_receive_entry *query =
+        unifying_receive_entry_create(UNIFYING_HIDPP_1_0_SHORT_LEN);
+    assert(query);
+    struct unifying_hidpp_1_0_short request;
+    uint8_t params[UNIFYING_HIDPP_1_0_SHORT_PARAMS_LEN] = {0};
+    unifying_hidpp_1_0_short_init(&request, 1, UNIFYING_HIDPP_1_0_SUB_ID_GET_REGISTER, params);
+    unifying_hidpp_1_0_short_pack(query->payload, &request);
+    assert(!unifying_checksum_verify(query->payload, query->length));
+    assert(!unifying_ring_buffer_push_back(&rx, query));
+    check_hidpp_error = true;
+    assert(!unifying_tick(&client));
+    assert(calls == 1 && !rx.count && !tx.count);
+    check_hidpp_error = false;
+    end();
+    puts("PASS unsupported HID++ request returns an error with a valid final checksum");
+}
+
 int main(void) {
     test_ring();
     test_absence();
     test_drop_recover();
+    test_hidpp_reply();
     test_queue_limit();
     test_deadline(42, 0);
     test_deadline(0, 70);

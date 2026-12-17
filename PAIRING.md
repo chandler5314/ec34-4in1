@@ -4,6 +4,36 @@
 
 目标是用自己的键盘和接收器进行正常配对及输入。当前版本使用 EC34 名称，普通蓝牙保留原来的 1–3 槽，Bolt 用第四槽，优联另存一份记录。没有实现 Craft 身份、Options+ 管理或 Flow。Web Connect 的设备名称、完成配对、真正能输入和断电能重连需要分别验证。
 
+## 其他项目做到了哪一步
+
+EC34 的目标是实体按键通过正常配对连到原厂 USB 接收器。检查时请区分接收器发现键盘、用户完成认证、主机收到按下和松开，以及管理软件显示型号这四件事。
+
+### 优联
+
+| 公开项目 | 硬件与实测范围 | 对 EC34 的意义 |
+| --- | --- | --- |
+| [ZHLHZHU 的 nRF52840 实机记录](https://www.zhlhzhu.com/2026/06/06/diy-unifying-kvm/)及[发射端工程](https://github.com/ZHLHZHU/nrf52-unifying) | 作者把实体键盘接到树莓派，通过 nRF52840 片上无线电分别连到 PC 和 Mac 的优联接收器，记录了实际打字和切换。 | 无线端最接近本项目。EC34 用自己的静电容矩阵提供按键。作者的 Rust 实现参考了同一个 C 库，[协议子模块](https://github.com/ZHLHZHU/nrf52-unifying/blob/master/.gitmodules)本次未能公开读取。 |
+| [decrazyo/unifying](https://github.com/decrazyo/unifying) | 可移植的设备端 C 库，EC34 已经使用。作者和用户分别记录过[断电重连问题](https://github.com/decrazyo/unifying/issues/2)以及[不同接收器版本的配对差异](https://github.com/decrazyo/unifying/issues/4)。 | 测试要记录接收器型号和已知固件版本。单个 v024 的失败报告不足以判定整个系列都不支持。 |
+| [bilogic 的独立实验](https://github.com/bilogic/logitech-unifying-device/issues/1#issuecomment-781317045) | 有参与者发出识别为键盘的截图，随后[补充说明普通键仍无效](https://github.com/bilogic/logitech-unifying-device/issues/1#issuecomment-782108224)。 | 看到名称后还要测普通键、松开和重连。 |
+| [Unifying87](https://github.com/Charlesip/Unifying87) | 自绘矩阵配原厂 K375s 主控。 | 需要更换硬件，无法直接应用于现有 EC34。 |
+
+ZHLHZHU 的[迁移记录](https://github.com/ZHLHZHU/nrf52-unifying/blob/f2da1b22bf900b0e2c4b7848c0c716a4174dfe3e/docs/MIGRATION.md#L94-L126)指出，等待新按键时暂停保活可能造成下一次输入失败。EC34 的[连接线程](receiver-dev/four/uni/config/tako_drivers/receiver/receiver.c)已有定时保活。本次用编译后的 ARM 代码模拟 6 秒无输入，确认保活持续、之后的空报告可处理且没有重新配对。模拟没有测到无线延迟。请按[指南](firmware/README.md)用实体键复测。
+
+上游另有一条关于 [HID++ 错误回复校验和](https://github.com/decrazyo/unifying/issues/5)的报告。本项目已有重新计算的处理，现增加[离线回归测试](receiver-dev/unifying/tests/library/test_client.c)。正确回复“不支持”并不代表已实现 Options 管理功能。
+
+### Bolt
+
+目前在 XORLink 以外的公开项目中，尚未核实第二个能让自制键盘正常配对原厂 Bolt 接收器并实际输入的完整实例。两个常见参考的方向都与 EC34 相反。
+
+- [SpareDongle](https://github.com/valeronm/spare-dongle/blob/main/docs/bolt.md)开发自制接收器，报告实测对象为 MX Master 3S 鼠标，明确标记 Bolt 键盘未测试。
+- [kolezka 的接收器研究](https://github.com/kolezka/logi-bolt-receiver/blob/main/docs/mx-keys-mini-hardware.md)用 ESP32-S3 与原厂 MX Keys Mini 建立经过认证的蓝牙连接、读取 HID 报告描述符。其记录尚未确认完整 USB 按键输出。
+
+[MX Keys S 的公开蓝牙记录](https://www.reddit.com/r/linuxmint/comments/1oguplj/unable_to_pair_logitech_mx_keys_s_keyboard_in/)同时有 FD72 服务标识和单独的服务广播数据。[BlueZ 文档](https://bluez.readthedocs.io/en/latest/device-api/)将二者列为不同属性。[EC34 的广播代码](receiver-dev/four/ble/pilot.inc)列出 FD72 标识，未发送该服务的额外数据。该记录来自电脑直接扫描键盘，无法确认原厂接收器的筛选规则，也没有说明各字节含义。本版不复制其他设备的标识或广播内容。
+
+### 为什么不按 Craft 字样判断连接
+
+[原版 Craft 规格](https://support.logi.com/hc/en-us/articles/360023303814-Craft-Advanced-Keyboard-Technical-Specifications)列出优联和低功耗蓝牙。[XORLink 的 Flow 文档](https://hhkb.xorlink.com/logitech_flow)描述的是 Options 里的名称。[Solaar 的配对流程](https://github.com/pwr-Solaar/Solaar/blob/master/lib/solaar/cli/pair.py)显示主机先请求接收器发现设备，之后才有选择设备和验证码步骤。[罗技的 HID++ 文档](https://github.com/Logitech/cpg-docs/blob/master/hidpp20/README.rst)还描述了软件查询设备功能的机制。没有证据表明修改名称就能让 Bolt 接受配对。
+
 ## 能从 XORLink 确认什么
 
 | 参考 | 已知行为 | EC34 的处理 |
