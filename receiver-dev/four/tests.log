@@ -9,6 +9,7 @@ PASS: USB preference preserved, slot 4 has no USB fallback, FD72 accepts pre-pai
 PASS: slot 4 blanks USB keyboard and consumer GET_REPORT + interrupt IN, inactive GATT readers refused
 PASS: PnP ID uses USB-IF source, mode read/write and specific rejection diagnostics
 PASS: physical slot selection, occupied slot, mode shape, peer isolation and pairing policy
+PASS: peer failure with 0-6 digits clears input, ignores stale Enter and permits fresh pairing
 PASS: keypad digits 0-9, waiting indicator, leading zeros, early Enter, Delete/Backspace, extra digit, Escape, keypress notices and reference release
 PASS: L3 refused, slot storage failure remains unbound, retry commits L4 slot metadata
 PASS: matching stored Bolt peer requests L4 on reconnect, other addresses and absent bonds do not
@@ -30,6 +31,7 @@ PASS battery and wired reconnect, HF clock released during backoff, counter disc
 PASS failed counter reservation disables wireless transmission
 All checks use emulated CPU and transport stubs, no receiver is involved.
 PASS real device-side library in ARM image: synthetic replies, checksums, wake, encrypted releases, balanced allocations
+PASS missing reply in each of three pairing rounds: no premature save, single retry and successful recovery
 PASS Nordic ESB initial setup and idle/wake paths in register RAM, clock requests stubbed
 PASS in-memory ESB transaction setup: primary pipe, address conversion, channel, DPL, CRC, busy guard
 

@@ -343,6 +343,24 @@ assert pair(keysize=12) != 0 and read("reject_cause") == 4
 print("PASS: PnP ID uses USB-IF source, mode read/write and specific rejection diagnostics")
 print("PASS: physical slot selection, occupied slot, mode shape, peer isolation and pairing policy")
 
+# Simulate loss of the peer before Enter at each input length. A failure on a
+# different connection must not clear this entry. The retry starts from zero.
+for digits in range(7):
+    assert hint() == 1 and pair() == 0
+    call("auth_passkey_entry", CONN)
+    for _ in range(digits):
+        key(0x59)
+    call("pilot_failed", OTHER, 1)
+    assert read("waiting") and read("input_len") == digits and data["refs"] == 1
+    call("pilot_failed", CONN, 1)
+    call("auth_cancel", CONN)  # repeated cleanup is safe
+    assert not any(read(n) for n in ("waiting", "submitted", "confirming", "hint_peer",
+                                     "input_len", "input_value", "auth_passkey_entry_conn"))
+    key(0x58)
+    assert data["refs"] == 0 and not data["submissions"] and not data["saved"]
+    assert call("zmk_ble_active_profile_is_open") and not call("ec34_pairing_busy")
+print("PASS: peer failure with 0-6 digits clears input, ignores stale Enter and permits fresh pairing")
+
 for attempt in ("escape", "low", "save_failed", "success"):
     assert hint() == 1 and pair() == 0 and not read("reject_cause")
     assert call("ec34_pairing_busy") == 1 and call("zmk_ble_prof_select", 0) != 0

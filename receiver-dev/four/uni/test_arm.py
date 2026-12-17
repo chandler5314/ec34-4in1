@@ -134,6 +134,9 @@ def mock(uc, addr, size, name):
         t["suspended"]=True
         t["idle"]+=1
     elif name == "ec34_radio_wake":
+        if t.get("lost") and get("phase") == PAIRING and t["wake_calls"] == 1:
+            assert not t["reserves"] and not get("has_pair") and not t["allocated"]
+            t["step"] = 0
         t["suspended"]=False
         t["wake_calls"]+=1
     else:
@@ -313,6 +316,13 @@ def memory_boundary(uc, addr, size, name):
             if t["step"] in (2,4,6):
                 assert b==5
                 i=t["step"]//2-1
+                if i == t.get("lose_reply") and not t.get("lost"):
+                    # Elapse the attempt deadline without delivering this reply.
+                    t["ms"] += 1900
+                    t["lost"] = True
+                    uc.reg_write(UC_ARM_REG_R0, 0)
+                    uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
+                    return
                 response=bytearray([22,22,10][i])
                 response[0]=t["token"] if i==0 else 0
                 response[2]=[1,2,6][i]
@@ -327,20 +337,25 @@ def memory_boundary(uc, addr, size, name):
     uc.reg_write(UC_ARM_REG_R0,int(rc))
     uc.reg_write(UC_ARM_REG_PC,uc.reg_read(UC_ARM_REG_LR))
 
-setup(integrated=True, heap=0x20020000, allocated=set(), reply=b"", step=0, key_up=0, wake=0)
-for i, name in enumerate(("send","read","available","size","address","channel","ms")):
-    addr=STUB+0x100+i*4
-    cpu.hook_add(UC_HOOK_CODE,memory_boundary,name,addr,addr)
-for name in ("malloc","free","ec34_radio_init"):
-    addr=sym[name]&~1
-    cpu.hook_add(UC_HOOK_CODE,memory_boundary,name,addr,addr)
-put("command",1)
-run("worker",0,0,0)
-assert not t["allocated"]
-assert (t["step"],t["wake"],t["key_up"])==(7,1,3),t
-assert get("parked")==1 and get("progress")==6 and get("reports")==1
-assert len(t["reserves"])==1 and get("counter")==t["reserves"][0]+3
+for missing in (None, 0, 1, 2):
+    setup(integrated=True, heap=0x20020000, allocated=set(), reply=b"", step=0, key_up=0,
+          wake=0, lose_reply=missing, lost=False)
+    for i, name in enumerate(("send","read","available","size","address","channel","ms")):
+        addr=STUB+0x100+i*4
+        cpu.hook_add(UC_HOOK_CODE,memory_boundary,name,addr,addr)
+    for name in ("malloc","free","ec34_radio_init"):
+        addr=sym[name]&~1
+        cpu.hook_add(UC_HOOK_CODE,memory_boundary,name,addr,addr)
+    put("command",1)
+    run("worker",0,0,0)
+    assert t["lost"] == (missing is not None)
+    assert get("attempts") == (1 if missing is None else 2)
+    assert not t["allocated"]
+    assert (t["step"],t["wake"],t["key_up"])==(7,1,3),t
+    assert get("parked")==1 and get("progress")==6 and get("reports")==1
+    assert len(t["reserves"])==1 and get("counter")==t["reserves"][0]+3
 print("PASS real device-side library in ARM image: synthetic replies, checksums, wake, encrypted releases, balanced allocations")
+print("PASS missing reply in each of three pairing rounds: no premature save, single retry and successful recovery")
 
 # Run adapter + Nordic ESB initialization against isolated register RAM.
 # The peripheral model does not implement any over-air or interrupt activity.
