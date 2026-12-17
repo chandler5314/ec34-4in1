@@ -1,6 +1,6 @@
 """Offline Cortex-M4 integration test of the linked EC34 mode-switch paths.
 
-Run python -B test_switch_v18.py after building both images. The linked Fn bindings,
+Run python -B test_switch_v19.py after building both images. The linked Fn bindings,
 release handler, mode worker and journal routines run in Unicorn. No physical
 devices, HID traffic, Bluetooth, system reset or actual flash are involved.
 """

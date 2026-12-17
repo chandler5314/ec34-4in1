@@ -14,8 +14,8 @@ HERE = Path(__file__).resolve().parent
 ROOT = (Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else
         HERE if (HERE / "test_journal.py").is_file() else
         HERE.parent / "v19/receiver-dev/four")
-sys.path[:0] = [str(ROOT), str(HERE.parent / "build-env/pydeps"),
-                str(HERE.parents[1] / "receiver-dev/bolt/testdeps")]
+sys.path[:0] = [str(ROOT), str(ROOT.parents[1] / "ec34-review/build-env/pydeps"),
+                str(ROOT.parent / "bolt/testdeps")]
 from test_journal import (Journal, RAM, SP, STOP, REGS, MASK, record, USB,
                           BOLT, UNI, AUTO, UC_HOOK_CODE, UC_ARM_REG_PC,
                           UC_ARM_REG_SP, UC_ARM_REG_LR)

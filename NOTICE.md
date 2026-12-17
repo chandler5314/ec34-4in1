@@ -10,4 +10,4 @@
 | Unifying 库 | [decrazyo/unifying](https://github.com/decrazyo/unifying/tree/ca311537f115972cfb249c738f208d74ac4370d6)，[GPLv3 原文](receiver-dev/unifying/deps/unifying/LICENSE)。EC34 移植于 2026-12-17 修改了等待上限、计时回绕、结构字段下标、回复长度及校验、错误处理和状态记录。保留[上游文件标识](receiver-dev/unifying/deps/upstream.json)。 |
 | Nordic ESB | [sdk-nrf v3.0.2](https://github.com/nrfconnect/sdk-nrf/tree/89ba1294ac9b624e28271a5c71e99193ed4d92a4/subsys/esb)，[Nordic 五条款原文](receiver-dev/nordic-esb/LICENSE)。适配 nRF52840 的独占式 ESB 使用、前导码和 PPI 资源回收，详见[模块说明](receiver-dev/nordic-esb/README.md)。仅针对 Nordic 芯片使用。 |
 
-本项目为独立实验。罗技、Logi Bolt、Unifying 等名称用于标识目标接收器。Bolt 发现和模式选择参考[公开的鼠标互操作记录](https://github.com/valeronm/spare-dongle/blob/097efa5362015e3d26979f1f3b37ba9bb60214ff/docs/bolt.md)，键盘端仍待实测。未包含 XORLink 的固件或密钥。
+本项目为独立开发的 EC34 固件。罗技、Logi Bolt、Unifying 等名称用于标识目标接收器。Bolt 发现和模式选择参考[公开的鼠标互操作记录](https://github.com/valeronm/spare-dongle/blob/097efa5362015e3d26979f1f3b37ba9bb60214ff/docs/bolt.md)。键盘的实测范围见[验证说明](RESULTS.md)。未包含 XORLink 的固件或密钥。

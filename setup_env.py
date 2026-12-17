@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.request
 import zipfile
 
@@ -82,6 +83,21 @@ def check_packages(target, pins, hashes):
     check_files(target, hashes)
 
 
+def install_checked(stage, target):
+    # Windows scanners may briefly hold new executables open after extraction.
+    for wait in (0, 1, 2, 4, 8):
+        if wait:
+            time.sleep(wait)
+        if target.exists():
+            raise FileExistsError(target)
+        try:
+            stage.rename(target)
+            return
+        except PermissionError:
+            continue
+    shutil.copytree(stage, target)
+
+
 def packages(target, pins, hashes, install):
     if install and not target.exists():
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -92,7 +108,7 @@ def packages(target, pins, hashes, install):
                             "--no-cache-dir", "--no-compile", "--no-deps", "--only-binary=:all:",
                             "--no-binary=docopt", "--target", str(stage), *pins.split()], check=True)
             check_packages(stage, pins, hashes)
-            stage.rename(target)
+            install_checked(stage, target)
     check_packages(target, pins, hashes)
     print("OK", target)
 
@@ -110,7 +126,7 @@ def sdk(target, folder, sevenzip, install):
             for file, dest in zip(ARCHIVES, (Path(t), stage)):
                 subprocess.run([tool, "x", str((folder / file).resolve()), "-o" + str(dest), "-y"], check=True)
             check_files(stage, SDK_FILES)
-            stage.rename(target)
+            install_checked(stage, target)
     check_files(target, SDK_FILES)
     if (target / "sdk_version").read_text(encoding="ascii").strip() != "0.17.0":
         raise ValueError("Unexpected SDK version")
@@ -159,7 +175,7 @@ def source(env, entry, install):
                 shutil.copyfileobj(src, out)
             unpack(archive, stage, commit)
             check_files(stage, {probe: digest})
-            stage.rename(target)
+            install_checked(stage, target)
     check_files(target, {probe: digest})
     print("OK", repo, commit)
 
@@ -193,7 +209,7 @@ def main():
         raise ValueError(f"Unexpected module set: {sorted(actual_modules ^ expected_modules)}")
     for path, (pins, hashes) in PYTHON.items():
         packages(root / path, pins, hashes, args.install)
-    print("Build inputs checked. From the project root run: python -B receiver-dev/four/build.py")
+    print("Build inputs checked. From the project root run: python -B build.py")
 
 
 if __name__ == "__main__":

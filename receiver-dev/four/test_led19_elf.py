@@ -4,7 +4,7 @@ import sys
 
 HERE = Path(__file__).resolve().parent
 TOP = HERE.parents[1]
-sys.path[:0] = [str(HERE.parent / "build-env/pydeps"), str(TOP / "receiver-dev/bolt/testdeps")]
+sys.path[:0] = [str(TOP / "ec34-review/build-env/pydeps"), str(TOP / "receiver-dev/bolt/testdeps")]
 from elftools.elf.elffile import ELFFile
 from unicorn import Uc, UC_ARCH_ARM, UC_MODE_MCLASS, UC_MODE_THUMB, UC_HOOK_CODE
 from unicorn.arm_const import (UC_ARM_REG_SP, UC_ARM_REG_LR, UC_ARM_REG_R0, UC_ARM_REG_R1,
@@ -131,6 +131,6 @@ def exercise(four, mode):
 if __name__=="__main__":
     if not __debug__:
         raise RuntimeError("Assertions required")
-    four=Path(sys.argv[1]).resolve() if len(sys.argv)>1 else TOP / "receiver-dev/four"
+    four=Path(sys.argv[1]).resolve() if len(sys.argv)>1 else HERE
     for mode in ("ble","uni"):
         exercise(four,mode)

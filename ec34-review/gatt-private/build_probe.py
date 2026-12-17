@@ -1,5 +1,5 @@
-"""Build V18 derived source units from the configured privacy baseline.
-Use build18.py to configure V5, apply the Kconfig overlay and run all tests.
+"""Link the v19 BLE application after the base configuration step.
+Use build.py in the repository root to build and test both applications.
 """
 from pathlib import Path
 import os, sys, subprocess, hashlib
