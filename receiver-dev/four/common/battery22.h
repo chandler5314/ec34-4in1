@@ -41,7 +41,11 @@ static int battery22_status(const struct shell *sh, size_t argc, char **argv) {
     ARG_UNUSED(argc);
     ARG_UNUSED(argv);
     int v = atomic_get(&battery22_last);
+#if IS_ENABLED(CONFIG_ESB)
+    shell_print(sh, "EC34V/1 rev=224 mv=%d pct=%d err=%d queries=%u",
+#else
     shell_print(sh, "EC34V/1 rev=222 mv=%d pct=%d err=%d queries=%u",
+#endif
                 v < 0 ? -1 : v >> 8, v < 0 ? -1 : v & 255, v < 0 ? v : 0,
                 (unsigned)atomic_get(&battery22_queries));
     return 0;

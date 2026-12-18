@@ -41,5 +41,6 @@ def run():
         raise SystemExit(rc)
     app=(out/"zephyr/zmk.bin").read_bytes()
     assert b"EC34D/5 same_try=" in app and b"EC34D/4 short=" in app
-    print("PASS Unifying same-channel retry build",len(app),hashlib.sha256(app).hexdigest())
+    assert b"EC34Q/1 rev=224" in app and b"ec34burst" in app and b"EC34Q/2 extra=" in app
+    print("PASS Unifying V22.4 bounded idle rescue and warm rescan build",len(app),hashlib.sha256(app).hexdigest())
 if __name__=="__main__":run()

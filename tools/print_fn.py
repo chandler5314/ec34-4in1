@@ -19,7 +19,7 @@ from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont as PrintFont
 from reportlab.pdfgen.canvas import Canvas
 
-VERSION = "V22.2"
+VERSION = "V22.4"
 DEST = Path(__file__).resolve().parents[1] / "firmware" / f"EC34-Fn-{VERSION}-A4.pdf"
 INK, TEAL, RUST, GRAY, EDGE, MINT, WHITE = map(
     HexColor, ("#12252d", "#00595f", "#8c390f", "#41565c", "#718f92", "#eaf4f2", "#ffffff")
@@ -94,7 +94,7 @@ def start_label(y, width, height):
 def maintenance(top, strip=False):
     line(3, top, 109, top, INK, 0.32)
     for i, (action, chord, hold, hint) in enumerate((
-        ("进刷机盘", "Fn + Enter + . / Del", "2 秒", "接好 USB 线，最后按右下角小数点"),
+        ("进刷机盘", "Fn + Enter + . / Del", "2 秒", "接好数据线，最后按右下角小数点"),
         ("清蓝牙槽", "Fn + . / Del", "3 秒", "只清当前普通蓝牙槽，松开转 USB"),
     )):
         y = top + (4.9 + 5.9 * i if strip else 5.9 + 7.4 * i)
@@ -126,7 +126,7 @@ def keypad(y, w, h):
         text(x + 3.8, y0 + 5.2, str(n), 9.3, WHITE, align="mid")
         text(x + 11.65 if n else 15.6, y0 + 5.05, names[n], 7.8, align="mid", width=9.6)
     line(22.1, 39.6, 22.1, 43.7)
-    text(24, 42.8, "蓝灯闪数对应模式键号", 7.65, INK, "Text", width=32)
+    text(24, 42.8, "蓝灯闪几下就对应几号键", 7.65, INK, "Text", width=32)
     for i, (arrow, function) in enumerate((("↑", "音量加"), ("↓", "音量减"), ("←", "静音"), ("→", "音量加"))):
         x, y0 = 62 + (i % 2) * 24.4, 11.4 + (i // 2) * 8.78
         box(x, y0, 22.6, 7.9)
@@ -137,7 +137,7 @@ def keypad(y, w, h):
     text(62, 38.2, "自动", 7.9, TEAL)
     text(70, 38.2, "USB 与普通蓝牙自动切换", 7.65, INK, "Text", width=39)
     text(62, 43.8, "优联配对", 7.9, RUST)
-    text(75, 43.8, "搜索时长按 Fn + 9 满 3 秒", 7.6, width=34)
+    text(75, 43.8, "搜索时按住 Fn + 9 满 3 秒", 7.6, width=34)
     maintenance(47.8)
     c.restoreState()
 
@@ -186,7 +186,7 @@ def sheet():
     for i, note in enumerate(("建议打开电池开关，拔下 USB 线。", "若蓝灯持续亮约 1.5 秒，", "表示暂时读不到电量。")):
         text(16, 171.5 + i * 5, note, 8.7, GRAY, "Text", width=53)
     keypad(135, 90, 52.2)
-    side(205, "03", "窄条贴", "112 × 34 mm", ("适合横向狭长区域。", "Fn + 0 查当前模式。", "蓝灯闪几下就对应几号模式。"))
+    side(205, "03", "窄条贴", "112 × 34 mm", ("Fn + 1 选择优联。", "连上后蓝灯亮约 2.5 秒，", "这时就可以输入了。"))
     strip()
     line(16, 253, 194, 253)
     text(16, 262, "贴之前先量一下", 10.4, TEAL)

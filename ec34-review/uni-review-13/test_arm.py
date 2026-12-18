@@ -63,7 +63,31 @@ def mock(uc, addr, size, name):
     elif name == "z_impl_k_msgq_get":
         assert get("phase") == ONLINE
         session = get("uni_sessions")
-        if "media_recovery" in t:
+        if "sweep" in t:
+            if session==1:
+                if not t["visited"]:
+                    assert 0<c<=328 and not d
+                    t["ms"] += (c*1000+16384)//32768
+                else:
+                    assert (c,d)==(0,0)
+                rc=-1
+            else:
+                assert session==2 and not t["queue"] and t["neutral_ok"]
+                put("park_requested",1)
+                put("command",3)
+                rc=-1
+        elif "cross" in t and session == 2:
+            assert bool(get("wait_release")) == t["guard"]
+            if t["cross"]:
+                state = t["cross"].pop(0)
+                cpu.mem_write(b, bytes(state).ljust(8,b"\0")+struct.pack("<I",session))
+            else:
+                put("park_requested",1)
+                put("command",3)
+                rc=-1
+        elif "rapid" in t:
+            rc = rapid_poll(b, c, session)
+        elif "media_recovery" in t:
             if session == 1 and not t["polls"]:
                 t["polls"] += 1
                 put(t["media_ptr"],t["usage"])
@@ -173,6 +197,8 @@ def mock(uc, addr, size, name):
     elif name == "unifying_connect":
         assert not t["suspended"]
         t["connect"]+=1
+        if t["connect"]==2 and "cross" in t:
+            cpu.mem_write(t["hid"], t["at_reconnect"])
         t["connect_backoff"].append(t["backoff"])
         if t["connect"] > 1:
             t["ms"] += t.get("search_ms", 0)
@@ -192,18 +218,33 @@ def mock(uc, addr, size, name):
             t["suspended"]=True
             rc=5
     elif name == "unifying_encrypted_keystroke":
-        assert not any(cpu.mem_read(b,6)) and not c
+        if "cross" in t and get("phase")==ONLINE:
+            t["seen"].append(tuple(x for x in cpu.mem_read(b,6) if x))
+        else:
+            assert not any(cpu.mem_read(b,6)) and not c
         assert t["reserves"] and get("counter") < get("limit")
         assert get(a+20) == get("counter")
         t["encrypted"].append(get("counter"))
         if get("phase") == SEARCHING and t.get("park_release") == t["connect"]:
             put("park_requested", 1)
             put("command", 3)
-        if t["retry"]:
+        if get("phase")==ONLINE and t.get("interrupt_tx"):
+            interrupt=t.pop("interrupt_tx")
+            rc=5
+            if interrupt=="park":
+                put("park_requested",1)
+                put("command",3)
+            else:
+                assert interrupt=="overflow"
+                put("overrun",1)
+                t["queue"].append(bytes(12))
+        elif t["retry"]:
             t["retry"]-=1
             rc=5
         else:
             put(a+20,get(a+20)+1)
+            if t.get("full_after_ack") and get("phase")==ONLINE:
+                rc=14
     elif name in ("z_impl_k_uptime_ticks","clock"):
         rc=t["ms"] if name=="clock" else (t["ms"]*32768+999)//1000
         if name != "clock": uc.reg_write(UC_ARM_REG_R1,rc >> 32)
@@ -402,7 +443,8 @@ assert t["pairs"]==0 and t["reserves"]==[12000]
 def outages():
     return [get(k) for k in ("uni_short", "uni_last_out_ms", "uni_max_out_ms", "uni_total_out_ms")]
 assert outages() == [0, 1000, 1000, 1000]
-print("PASS five failed keepalives, one immediate retry then 500 ms sleeps, retained original loss")
+assert get("uni_scan")==3 and get("uni_quick")==get("uni_extra")==0
+print("PASS five generic tick failures and unclassified search errors retain normal fallback")
 
 for start in (100,0xffffff00):
     setup(bound=True, ms=start, fail_reports=(0,1000,3980))
@@ -417,16 +459,51 @@ print("PASS 5 s fast-retry rate limit, including 32-bit uptime wrap")
 
 for failure in ("miss_tx", "miss_release"):
     # First immediate retry, then 20 ms before search #3. That search or
-    # its initial neutral release fails, so #4 must still wait 500 ms.
+    # its initial neutral release fails, so #4 gets a 20 ms retry.
     # The second outage spans the low-word uptime wrap. Search time counts.
     setup(bound=True, ms=0xfffffff0, fail_reports=(0, 0, 0), search_ms=7, **{failure:(3,)})
     run("worker",0,0,0)
-    assert t["connect_backoff"] == [0,0,1,26,27] and get("parked")
+    assert t["connect_backoff"] == [0,0,1,2,3] and get("parked")
     assert get("uni_fast")==1 and get("uni_recoveries")==get("uni_losses")==3
-    assert outages() == [2, 27, 534, 568], outages()
+    assert outages() == [2, 27, 54, 88], outages()
+    assert get("uni_scan")==4 and get("uni_quick")==1
+    assert get("uni_neutral_fail")==int(failure=="miss_release")
     assert get("reports")==1 and not t["queue"] and t["pairs"]==0
     assert run("diag_cmd",BIND,1,0)==0 and t["shell"][1][1] == outages()
-print("PASS repeated loss waits 20 ms, pre-online failures wait 500 ms, outage accounting across wrap")
+print("PASS repeated loss waits 20 ms, warm rescan and neutral failure, outage accounting across wrap")
+
+for wired in (False, True):
+    for failure in ("miss_tx", "miss_release"):
+        for count in (1, 2, 3, 6, 21):
+            setup(usb=wired, bound=True, ms=0xffffffe0, fail_reports=(0,), search_ms=9,
+                  **{failure:tuple(range(2,2+count))})
+            run("worker",0,0,0)
+            # At 9 ms per sweep, miss 18 ends at 4762 ms, miss 19
+            # at 5071 ms. No rearming during the same outage.
+            waits = [1,4][:count] + [15]*max(0,min(18,count)-2) + [25]*max(0,count-18)
+            expected = [0,0]
+            for delay in waits:
+                expected.append(expected[-1]+delay)
+            assert get("parked") and t["connect_backoff"]==expected
+            assert get("uni_quick")==min(count,2) and get("uni_scan")==count+1
+            assert get("uni_neutral_fail")==count*int(failure=="miss_release")
+            elapsed = 20*sum(waits) + (count+1)*9
+            assert outages()==[0,elapsed,elapsed,elapsed] and not t["queue"]
+            assert get("uni_losses")==get("uni_recoveries")==get("reports")==1
+            assert not t["pairs"] and not t["usb_calls"]
+    for age,wait in ((499,1),(500,25),(501,25)):
+        setup(usb=wired, bound=True, ms=0xffffff00, fail_reports=(0,), search_ms=age, miss_tx=(2,))
+        run("worker",0,0,0)
+        assert t["connect_backoff"]==[0,0,wait] and get("uni_quick")==int(age<500)
+    setup(usb=wired,bound=True,miss_tx=(1,2,3))
+    run("worker",0,0,0)
+    assert t["connect_backoff"]==[0,25,50,75] and not get("uni_quick") and not get("uni_scan")
+    for cancel in (1,2,5,6):
+        setup(usb=wired,bound=True,fail_reports=(0,),miss_tx=(2,3,4),park_backoff=cancel)
+        run("worker",0,0,0)
+        assert t["backoff"]==cancel and get("parked") and not t["queue"]
+        assert get("uni_losses")==1 and not get("uni_recoveries") and not get("reports")
+print("PASS 36 wired/battery search cases: 20/80/300/500 ms, neutral, cold start, cancellation, long absence")
 
 for where in ("park_backoff", "park_release"):
     args = {"park_backoff":1} if where == "park_backoff" else {"park_release":3}
@@ -487,7 +564,27 @@ def memory_boundary(uc, addr, size, name):
         assert b in (5,10,22), b
         message=cpu.mem_read(a,b)
         assert (sum(message)&255)==0, ("bad client checksum",get("phase"),b,t["step"])
-        if get("phase")==PAIRING:
+        if "sweep" in t:
+            channel = t["channel"]
+            if get("phase")==ONLINE:
+                assert b==5 and get("uni_sessions")==1
+                t["visited"].append(channel)
+                t["ms"]+=2
+                rc=1
+            elif b==10:
+                assert get("phase")==SEARCHING and message[1]==0x50
+                if not get("uni_sessions"):
+                    rc=int(channel!=t["sweep"])
+                else:
+                    t["rescan"].append((channel,t["backoff"]))
+                    rc=int(len(t["rescan"])<=50 or channel!=t["sweep"])
+                t["ms"]+=2*rc
+            else:
+                assert b==22 and get("phase")==SEARCHING and channel==t["sweep"]
+                if get("uni_sessions")==1: t["neutral_ok"]=True
+        elif "rapid" in t:
+            rc = rapid_send(bytes(message))
+        elif get("phase")==PAIRING:
             t["step"]+=1
             if t["step"] == 1: t["token"]=message[0]
             if t["step"] == 3:
@@ -553,9 +650,17 @@ def memory_boundary(uc, addr, size, name):
                     elif mode == "cancel":
                         put("park_requested",1)
                         put("command",3)
-                elif mode in ("stay", "move", "out"):
-                    rc = int(t["channel"] != {"stay":77, "move":5, "out":-1}[mode])
-                if rc and mode not in ("input","cancel") and len(t["visited"]) < 5:
+                elif mode in ("stay","move","out","slow","six","seven","eight","abort"):
+                    attempt = len(t["visited"])
+                    anchor = {"stay":77, "move":5, "six":77, "seven":5, "eight":77}.get(mode)
+                    rc = int(attempt < {"six":6,"seven":7,"eight":8}.get(mode,1)
+                             or t["channel"] != anchor)
+                    if rc: t["ms"] += 5 if mode=="slow" else 2
+                    if mode=="abort" and attempt==6:
+                        put("park_requested",1)
+                        put("command",3)
+                cap = {"slow":5, "abort":6}.get(mode,8)
+                if rc and mode not in ("input","cancel") and len(t["visited"]) < cap:
                     t["await_retry"] = True
         elif b==22:
             t["key_up"]+=1
@@ -681,7 +786,12 @@ print("PASS Unifying 12 media recoveries: held through link loss or five missing
 # callback. No real hardware, saved peer or scan is involved.
 for mode,expected,stats in [
         ("stay", [77,77], [1,1,0]), ("move", [77,77,5], [1,0,1]),
-        ("out", [77,77,5,8,11], [1,0,1]), ("late", [77,5], [0,0,0]),
+        ("out", [77,77,5,8,11,77,5,77], [1,0,1]), ("late", [77,5], [0,0,0]),
+        ("slow", [77,77,5,8,11], [1,0,1]),
+        ("six", [77,77,5,8,11,77], [1,0,1]),
+        ("seven", [77,77,5,8,11,77,5], [1,0,1]),
+        ("eight", [77,77,5,8,11,77,5,77], [1,0,1]),
+        ("abort", [77,77,5,8,11,77], [1,0,1]),
         ("input", [77], [0,0,0]), ("cancel", [77], [0,0,0]), ("fault", [77], [0,0,0])]:
     setup(integrated=True, bound=True, heap=0x20020000, allocated=set(), reply=b"",
           step=0, key_up=0, wake=0, idle_ms=84, idle_ticks=[], ms=0xfffffff1,
@@ -697,14 +807,220 @@ for mode,expected,stats in [
     assert t["visited"][:len(expected)] == expected, (mode,t["visited"])
     assert not t["allocated"] and not get("attempts") and not t["step"]
     assert [get("uni_same_"+k) for k in ("try","ack","miss")] == stats, mode
-    assert get("uni_losses")==int(mode in ("out","fault"))
-    assert get("uni_recoveries")==int(mode=="out")
+    assert get("uni_losses")==int(mode in ("out","slow","fault"))
+    assert get("uni_recoveries")==int(mode in ("out","slow"))
+    assert get("uni_extra")==max(0,len(expected)-5)
+    assert get("uni_saved")==int(mode in ("six","seven","eight"))
+    if mode in ("out","slow"): assert t["visited"]==expected
     if mode=="fault":
         assert get("phase")==FAULT and get("uni_loss_cause")==4
     else:
-        assert get("parked") and get("reports")==int(mode!="cancel")
+        assert get("parked") and get("reports")==int(mode not in ("abort","cancel"))
     if mode not in ("input","cancel"): assert t.get("polled_retry")
-print("PASS same-channel idle retry, hopping after miss, five-call cap, 20 ms boundary, input, cancel, radio fault")
+print("PASS idle retry, 8-call/36 ms cap, wrap, 20 ms boundary, input, cancel, radio fault")
+
+# Fail two full sweeps. The third starts two channels behind the anchor
+# and must reach it in three probes including across channel wrap.
+channels = list(range(5,78,3))
+for index,anchor in enumerate(channels):
+    setup(integrated=True,bound=True,usb=bool(index%2),heap=0x20020000,allocated=set(),
+          reply=b"",step=0,ms=0xfffffff0,sweep=anchor,visited=[],rescan=[],neutral_ok=False)
+    for i,name in enumerate(("send","read","available","size","address","channel","ms")):
+        addr=STUB+0x100+i*4
+        cpu.hook_add(UC_HOOK_CODE,memory_boundary,name,addr,addr)
+    for name in ("malloc","free","ec34_radio_init"):
+        addr=sym[name]&~1
+        cpu.hook_add(UC_HOOK_CODE,memory_boundary,name,addr,addr)
+    run("worker",0,0,0)
+    rotate = (channels*3)[index:]
+    assert t["visited"]==[rotate[i] for i in (0,0,1,2,3,0,1,0)]
+    assert t["rescan"]==[(channels[(index-shift+i)%25],delay)
+                        for shift,delay,size in ((0,0,25),(1,1,25),(2,5,3)) for i in range(size)]
+    assert get("uni_quick")==2 and get("uni_scan")==3 and get("uni_extra")==3
+    assert get("parked") and get("uni_losses")==get("uni_recoveries")==1
+    assert not t["allocated"] and not t["usb_calls"] and not t["pairs"]
+    assert outages()==[0,204,204,204], outages()
+print("PASS all 25 warm anchors, channel wrap and two failed full sweeps, 204 ms until neutral ACK")
+
+# Overlap adjacent keypad presses, then press/release Fn+Up. Make actual
+# endpoint snapshots before running the worker to avoid nested emulation.
+def rapid_frames(wired):
+    setup(usb=wired)
+    put("phase", ONLINE)
+    put("uni_sessions", 1)
+    pressed_keys = set()
+    for item in (1, 2, -1, 3, -2, 4, -3, 5, -4, 6, -5, -6, 7, -7):
+        slot = (25, 26, 27, 21, 22, 23, 34 + 24)[abs(item)-1]
+        usage = get(sym["zmk_keymap"] + slot*12 + 4)
+        media = abs(item) == 7
+        assert usage == (0xc00e9 if media else 0x70058 + abs(item))
+        assert run("zmk_hid_press" if item > 0 else "zmk_hid_release", usage) == 0
+        assert run("__wrap_zmk_endpoint_send_report", usage >> 16) == 0
+        frame = t["queue"][-1]
+        assert frame[6:] == struct.pack("<BBI", 0, int(media), 1)
+        if media:
+            assert frame[:6] == struct.pack("<H4x", 0xe9 if item > 0 else 0)
+        else:
+            (pressed_keys.add if item > 0 else pressed_keys.remove)(usage & 255)
+            assert sorted(k for k in frame[:6] if k) == sorted(pressed_keys)
+    assert len(t["queue"]) == 14 and not t["usb_calls"]
+    return t["queue"]
+
+def rapid_poll(dst, ticks, session):
+    # The synthetic fade happens before or during one specific report.
+    i = t["polls"]
+    if t["idle_ticks"] and i > t["target"] and session == 1:
+        assert not t["allocated"], "obsolete failed keepalive survived a direct input ACK"
+    if session != 1 or i == len(t["rapid"]):
+        assert session == 1 or t["case"] == "out"
+        put("park_requested", 1)
+        put("command", 3)
+        return -1
+    if i == t["target"] and t["idle_left"]:
+        if not t["idle_ticks"]:
+            t["ms"] += (ticks * 1000 + 16384)//32768
+        else:
+            assert ticks == 0
+        return -1
+    if i == t["target"] and t["idle_ticks"]:
+        assert ticks == 0
+    else:
+        t["ms"] += t["before"] if i == t["target"] else 6
+    cpu.mem_write(dst, t["rapid"][i])
+    t["polls"] += 1
+    return 0
+
+def rapid_send(message):
+    ch = t["channel"]
+    if get("phase") != ONLINE:
+        if len(message) == 10:
+            # Same fake receiver on 77 after a genuine outage.
+            return int(ch != 77)
+        assert len(message) == 22
+        return 0
+    if len(message) == 5:
+        assert t["idle_left"] > 0
+        t["idle_left"] -= 1
+        t["idle_ticks"].append(ch)
+        t["ms"] += 3 if t["case"].startswith("handoff") else 2
+        return 1
+    i = t["polls"] - 1
+    assert i == len(t["delivered"])
+    frame = t["rapid"][i]
+    if frame[7]:
+        assert len(message) == 10 and message[1] == 0xc3
+        assert message[2:6] == frame[:4]
+    else:
+        assert len(message) == 22
+        assert int.from_bytes(message[10:14], "big") == 12001 + i
+    if i == t["target"]:
+        # All retries, including ambiguous ACKs, must be byte-identical.
+        if t["attempts_seen"]:
+            assert message == t["first_packet"]
+        else:
+            t["first_packet"] = message
+        t["attempts_seen"].append(ch)
+        if t["case"].startswith("handoff"):
+            if t["case"]=="handoff-move": t["listening"]=5
+            if t["case"]=="handoff-third": t["listening"]=8
+            if ch!=t["listening"]:
+                t["ms"]+=3
+                return 1
+        elif len(t["attempts_seen"]) == 1 and t["case"] != "idle":
+            t["ms"] += t["duration"]
+            return 1
+        if t["case"] == "out":
+            return 1
+        if t["case"] in ("move", "late"):
+            t["listening"] = 5
+    if ch != t["listening"]:
+        return 1
+    t["delivered"].append(message)
+    return 0
+
+def rapid_keyboard(uc, addr, size, _):
+    # Inspect the worker's copy at the library boundary, before encryption.
+    if get("phase") == ONLINE:
+        frame = t["rapid"][t["polls"]-1]
+        assert not frame[7] and uc.reg_read(UC_ARM_REG_R2) == frame[6]
+        assert bytes(uc.mem_read(uc.reg_read(UC_ARM_REG_R1), 6)) == frame[:6]
+
+for wired in (False, True):
+    rapid = rapid_frames(wired)
+    for case, target, idle_fail, before, duration, expected_ch in (
+            ("stay", 3, 0, 6, 2, [77,77]),   # digit 3
+            ("release", 11, 0, 6, 2, [77,77]),
+            ("media", 12, 0, 6, 2, [77,77]),
+            ("media_up", 13, 0, 6, 2, [77,77]),
+            ("idle", 5, 1, 0, 0, [77]),        # input beats the idle retry
+            ("idle", 5, 2, 0, 0, [77]),        # already hopped twice
+            ("handoff-stay", 3, 4, 0, 0, [5,77]),
+            ("handoff-move", 11, 4, 0, 0, [5]),
+            ("handoff-third", 13, 4, 0, 0, [5,77,8]),
+            ("both", 5, 1, 0, 2, [77,77]),    # next report also needs a retry
+            ("move", 3, 0, 6, 2, [77,77,5]),
+            ("edge", 3, 0, 17, 2, [77,77]),   # 19 ms, across uptime wrap
+            ("late", 3, 0, 17, 3, [77,5]),    # exactly 20 ms
+            ("out", 3, 0, 6, 2, [77,77,5,8,11])):
+        setup(integrated=True, bound=True, usb=wired, heap=0x20020000, allocated=set(),
+              reply=b"", step=0, ms=0xffffffe8, rapid=rapid, case=case, target=target,
+              before=before, duration=duration, idle_left=idle_fail, idle_ticks=[],
+              listening=77, delivered=[], attempts_seen=[])
+        for i,name in enumerate(("send","read","available","size","address","channel","ms")):
+            addr = STUB + 0x100 + i*4
+            cpu.hook_add(UC_HOOK_CODE, memory_boundary, name, addr, addr)
+        for name in ("malloc","free","ec34_radio_init"):
+            addr = sym[name] & ~1
+            cpu.hook_add(UC_HOOK_CODE, memory_boundary, name, addr, addr)
+        addr = sym["unifying_encrypted_keystroke"] & ~1
+        cpu.hook_add(UC_HOOK_CODE, rapid_keyboard, None, addr, addr)
+        run("worker", 0, 0, 0)
+        assert t["attempts_seen"] == expected_ch, (case, wired, t["attempts_seen"])
+        assert t["idle_ticks"] == [77,77,5,8][:idle_fail]
+        assert not t["usb_calls"] and not t["allocated"] and not get("attempts")
+        assert get("parked") and get("uni_losses") == get("uni_recoveries") == int(case=="out")
+        assert get("reports") == len(t["delivered"]) == (target if case=="out" else 14)
+        assert get("counter") == (12000 + target + 4 if case=="out" else 12014)
+        assert get("input_handoff") == int(idle_fail > 0)
+        assert get("input_retry") == int(case not in ("idle", "late") and not case.startswith("handoff"))
+        assert get("input_rescued") == int(case in ("stay","release","media","media_up","both","edge"))
+        assert get("input_exhausted") == int(case == "out")
+        assert get("input_aux") == 0
+print("PASS Unifying 28 rapid 123456 rollover and volume scenarios: fresh RF anchor, idle collisions, tx identity, channel move, 19/20/26 ms, retry cap, USB isolation")
+
+# A real reconnect sends a neutral report first. While 1 and 2 from the
+# previous session are held, allow 3 and 4 immediately. Their lifts, then
+# fresh presses of 1 and 2 must not resurrect or permanently block a key.
+for wired in (False,True):
+    d1,d2,d3,d4=range(0x59,0x5d)
+    for held,guard in (([0,0,d1,d2],False),([2,0,d1],True),([0,0,d1,0x58],True)):
+        seq=[] if guard else [(d1,d2,d3),(d4,d3,d2),(d3,d4,d1),(d4,d1,d2),(d1,d2),(d2,),()]
+        setup(usb=wired,bound=True,fail_ticks=5,cross=seq,guard=guard,
+              at_reconnect=bytes(held).ljust(8,b"\0"),seen=[])
+        t["hid"]=run("zmk_hid_get_keyboard_report")+1
+        run("worker",0,0,0)
+        assert get("uni_recoveries")==get("uni_losses")==1 and get("parked")
+        assert t["seen"]==([] if guard else [(d3,),(d4,d3),(d3,d4,d1),(d4,d1,d2),(d1,d2),(d2,),()])
+        assert get("input_masked")== (0 if guard else 2)
+        assert not t["usb_calls"] and not t["pairs"]
+    setup(usb=wired,bound=True,full_after_ack=True)
+    run("worker",0,0,0)
+    assert get("input_aux")==get("reports")==1 and get("uni_losses")==0
+    assert t["encrypted"]==[12000,12001,12002] and not t["usb_calls"]
+    assert run("burst_cmd",BIND,1,0)==0
+    assert len(t["shell"])==3 and t["shell"][0][0].startswith("EC34Q/1 rev=224 ")
+    assert t["shell"][1][1]==[0,0,0,0,1]
+    assert t["shell"][2]==("EC34Q/2 extra=%u saved=%u scan=%u quick=%u neutral_fail=%u\n",[0]*5)
+print("PASS Unifying rollover across reconnect, old digit quarantine, modifier/non-digit guards, auxiliary RX-full after ACK, read-only EC34Q")
+
+for interrupt in ("park","overflow"):
+    setup(usb=True,bound=True,interrupt_tx=interrupt)
+    run("worker",0,0,0)
+    assert get("parked") and not get("uni_losses") and not get("overrun")
+    assert not t["queue"] and not t["usb_calls"] and not t["pairs"]
+    # Initial all-up, one interrupted send, (overflow all-up), final all-up.
+    assert t["encrypted"]==list(range(12000,12003+int(interrupt=="overflow")))
+print("PASS Unifying interrupted input does not bypass final release or overrun cleanup")
 
 # Run adapter + Nordic ESB initialization against isolated register RAM.
 # The peripheral model does not implement any over-air or interrupt activity.

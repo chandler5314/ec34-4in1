@@ -107,7 +107,10 @@ def examine(kind):
     link=(fw/"zmk.map").read_text("utf8",errors="replace")
     bin=(fw/"zmk.bin").read_bytes()
     assert len(bin)+base<=upper and b'EC34F/1' in bin and b"%6d\0" not in bin
-    assert b"EC34V/1 rev=222" in bin and b"ec34battery" in bin
+    # This release deliberately keeps the USB/BLE/Bolt application byte-identical.
+    assert (b"EC34V/1 rev=222" if ble else b"EC34V/1 rev=224") in bin and b"ec34battery" in bin
+    for marker in (b"EC34Q/1 rev=224", b"EC34Q/2 extra=%u saved=%u scan=%u quick=%u neutral_fail=%u"):
+        assert (marker in bin) == (not ble), marker
     for symbol in ("ec34_choice_save","_k_thread_data_ec34_selector_thread",
                    "shell_cmd_ec34_","kscan_gpio_ec.c.obj"):
         assert symbol in link,symbol
@@ -210,12 +213,12 @@ def release():
         (OUT/f).write_bytes((ROOT/f).read_bytes())
     assert parse((OUT/report["file"]).read_bytes())==app
     print("PASS",OUT/report["file"],report["sha256"],flush=True)
-    for name in ("README.md","EC34.html","EC34-Fn-V22.2-A4.pdf"):
+    for name in ("README.md","EC34.html","EC34-Fn-V22.4-A4.pdf"):
         (OUT/name).write_bytes((ROOT.parents[1]/"firmware"/name).read_bytes())
     package_zip()
 
 def package_zip():
-    paths=[OUT/f for f in ("EC34-4in1.uf2","read-status.ps1","check-dongles.ps1","checks.json","README.md","EC34.html","EC34-Fn-V22.2-A4.pdf")]
+    paths=[OUT/f for f in ("EC34-4in1.uf2","read-status.ps1","check-dongles.ps1","checks.json","README.md","EC34.html","EC34-Fn-V22.4-A4.pdf")]
     assert SHA((OUT/"EC34-4in1.uf2").read_bytes()) == json.loads((OUT/"checks.json").read_text("utf8"))["sha256"]
     for file,name in ((ROOT.parent/"nordic-esb/LICENSE","Nordic.txt"),
                       (ROOT.parent/"unifying/deps/unifying/LICENSE","Unifying-GPLv3.txt")):
@@ -230,7 +233,11 @@ def package_zip():
             paths.append(p)
     archive=ROOT/"EC34-4in1.zip"
     with zipfile.ZipFile(archive,"w",zipfile.ZIP_DEFLATED) as z:
-        for f in paths: z.write(f,f.relative_to(ROOT))
+        for f in paths:
+            # Use the same timestamp and host metadata on every release build.
+            info = zipfile.ZipInfo(f.relative_to(ROOT).as_posix(), (2026, 12, 18, 0, 0, 0))
+            info.create_system = 0
+            z.writestr(info, f.read_bytes(), compress_type=zipfile.ZIP_DEFLATED)
     with zipfile.ZipFile(archive) as z:
         assert z.testzip() is None and sum(s.endswith(".uf2") for s in z.namelist())==1
         for f in paths: assert z.read(f.relative_to(ROOT).as_posix())==f.read_bytes()

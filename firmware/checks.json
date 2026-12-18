@@ -1,10 +1,10 @@
 {
   "file": "EC34-4in1.uf2",
-  "sha256": "c1698bc6fc79d96f4646deb79e1c6060792a4ac8346596ef01f39ba9cc6a414c",
-  "bytes": 1048064,
-  "blocks": 2047,
+  "sha256": "5d85475e96248696aec552580a03692c24dad0a1ff809908a48591edd1ac05a0",
+  "bytes": 1051648,
+  "blocks": 2054,
   "flash_start": "0x26000",
-  "flash_end_exclusive": "0xa5f00",
+  "flash_end_exclusive": "0xa6600",
   "family": "0xada52840",
   "mode_journal": "[0xe8000,0xea000)",
   "zmk_storage": "[0xec000,0xf4000)",
@@ -17,8 +17,8 @@
   },
   "unifying": {
     "offset": "0x90000",
-    "size": 89636,
-    "sha256": "df1e35d2b9b02f04aa9d7fcece454de4d3843aa37f8d0f24f872b799bab53a63",
+    "size": 91572,
+    "sha256": "2860936c91499341baea5b9bd72c6df1c37aa889ef1fe34f245cb5e9be7a2938",
     "scanner_sha256": "5c674623afa774d8232f85327278c52b3b1f0430ba50e962654ea06eeddfe447",
     "scheduler_sha256": "a1382d5b8e3815048f2d6c1e2207f4f082a6e4c9a28b4f78f2ff466fc9f2dabf"
   },

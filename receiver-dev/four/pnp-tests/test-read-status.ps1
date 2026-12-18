@@ -43,6 +43,39 @@ $diag = @(
 )
 $diagFrame = ($diag -join $eol) + $eol
 Test-Ec34Frame Diagnostics $diagFrame $diag
+$burst = @(
+    'EC34Q/1 rev=223 key=123 media=2 gate=0 masked=2'
+    'EC34Q/1 handoff=1 retry=6 rescued=5 exhausted=0 aux=0'
+)
+$bf=($burst -join $eol)+$eol
+Test-Ec34Frame Burst $bf $burst
+Test-Ec34Frame Burst ($bf.TrimEnd()) @()
+Test-Ec34Frame Burst ($bf.Replace('rev=223','rev=222')) @()
+Test-Ec34Frame Burst ($bf.Replace('gate=0','gate=-1')) @()
+Test-Ec34Frame Burst ($bf.Replace('retry=6','retry=6 extra')) @()
+Test-Ec34Frame Burst ($bf.Replace('key=123','key=10000000000')) @()
+Test-Ec34Frame Diagnostics $bf @()
+'PASS: V22.3 burst counters and malformed frames'
+$recovery = 'EC34Q/2 extra=4294967295 saved=20 scan=6 quick=2 neutral_fail=1'
+$burst224 = @($burst[0].Replace('rev=223','rev=224'), $burst[1], $recovery)
+$bf224 = ($burst224 -join $eol) + $eol
+Test-Ec34Frame Burst ("uart:~> ec34burst" + $eol + $bf224) $burst224
+Test-Ec34Frame Burst ($bf224.Replace($eol,"`n")) $burst224
+# A separate read can end at any digit of the last line or before that line.
+for ($i=0; $i -le $bf224.TrimEnd().Length; $i++) {
+    Test-Ec34Frame Burst ($bf224.Substring(0,$i)) @()
+}
+Test-Ec34Frame Burst ($burst[0] + $eol + $bf224) $burst224
+Test-Ec34Frame Burst ($burst224[0] + $eol + $burst224[1] + $eol + $bf) $burst
+Test-Ec34Frame Burst ($bf224.Replace('rev=224','rev=225')) @()
+Test-Ec34Frame Burst ($bf224.Replace('EC34Q/2','EC34Q/1')) @()
+Test-Ec34Frame Burst ($bf224.Replace($burst[1],$recovery)) @()
+foreach ($bad in 'extra=10000000000','saved=-1','scan=9 quick=2 scan=6','quick=x','neutral_fail=0 extra') {
+    $field=$bad.Split('=')[0]
+    Test-Ec34Frame Burst ($bf224 -replace "$field=[0-9]+",$bad) @()
+}
+Test-Ec34Frame Diagnostics $bf224 @()
+'PASS: V22.4 recovery counters, strict revisions, fragmented input and V22.3 compatibility'
 $idle = 'EC34D/2 idle_extra=32 idle_ok=25 idle_exhausted=7'
 Test-Ec34Frame Diagnostics ($idle + $eol + $diagFrame) (@($idle) + $diag)
 Test-Ec34Frame Diagnostics ($idle + ' unexpected' + $eol + $diagFrame) $diag
@@ -94,16 +127,22 @@ Test-Ec34Frame Health ($hf221.Replace('rev=221','rev=220')) @()
 $hf222 = $hf221.Replace('rev=221','rev=222')
 Test-Ec34Frame Health $hf222 ($hf222.TrimEnd() -split $eol)
 Test-Ec34Frame Health ($hf221.Replace('rev=221','rev=223')) @()
+Test-Ec34Frame Health ($hf221.Replace('rev=221','rev=224')) @()
 foreach ($value in 'mv=3450 pct=0 err=0','mv=3900 pct=61 err=0','mv=4200 pct=100 err=0','mv=-1 pct=-1 err=-61') {
     $voltage = "EC34V/1 rev=222 $value queries=10"
     Test-Ec34Frame Battery ($voltage + $eol) @($voltage)
+    $uniVoltage=$voltage.Replace('rev=222','rev=223')
+    Test-Ec34Frame Battery ($uniVoltage + $eol) @($uniVoltage)
+    $uni224=$voltage.Replace('rev=222','rev=224')
+    Test-Ec34Frame Battery ($uni224 + $eol) @($uni224)
+    Test-Ec34Frame Battery ($uni224.Replace('rev=224','rev=225') + $eol) @()
     Test-Ec34Frame Battery $voltage @()
     Test-Ec34Frame Battery ($voltage + ' extra' + $eol) @()
 }
 foreach ($bad in 'mv=0 pct=100 err=0','mv=4500 pct=100 err=0','mv=3600 pct=101 err=0','mv=-1 pct=-1 err=0') {
     Test-Ec34Frame Battery ("EC34V/1 rev=222 $bad queries=0" + $eol) @()
 }
-'PASS: V22.2 battery and health, invalid and missing readings, partial frames'
+'PASS: V22.2 health, V22.2 to V22.4 battery, invalid and missing readings, partial frames'
 foreach ($bad in 'auto=0','rc_auto=0','auto=-1 rc_auto=0','auto=1 rc_auto=x','rc_auto=0 auto=1',
                   'auto=0 rc_auto=0 extra','auto=12345678901 rc_auto=0','auto=1 rc_auto=-12345678901') {
     Test-Ec34Frame Health ($hf221.Replace('auto=0 rc_auto=0',$bad)) @()

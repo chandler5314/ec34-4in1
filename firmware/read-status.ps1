@@ -7,7 +7,7 @@ List matching USB CDC ports, or read EC34 keyboard status on one chosen port.
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('Unifying', 'Bolt', 'Four', 'Diagnostics','Att','Post','Health','Battery')] [string] $Mode,
+    [ValidateSet('Unifying', 'Bolt', 'Four', 'Diagnostics','Att','Post','Health','Battery','Burst')] [string] $Mode,
     [ValidatePattern('\ACOM[1-9][0-9]{0,4}\z')] [string] $Port,
     [ValidateRange(1, 30)] [int] $Count = 1,
     [switch] $List
@@ -44,8 +44,16 @@ function ConvertFrom-Ec34Status {
             "^EC34D/1 uptime_ms=$countPattern sessions=$countPattern losses=$countPattern recoveries=$countPattern fast=$countPattern offline=$countPattern$"
             "^EC34D/1 last_ms=$countPattern cause=(none|report|tick|overflow|radio) rc=$num$"
         )
+    } elseif ($Mode -eq 'Burst') {
+        $cnt='[0-9]{1,10}'
+        $burstBase=@(
+            "^EC34Q/1 rev=(223|224) key=$cnt media=$cnt gate=$cnt masked=$cnt$"
+            "^EC34Q/1 handoff=$cnt retry=$cnt rescued=$cnt exhausted=$cnt aux=$cnt$"
+        )
+        $burst224=$burstBase + "^EC34Q/2 extra=$cnt saved=$cnt scan=$cnt quick=$cnt neutral_fail=$cnt$"
+        $patterns=$burstBase
     } elseif ($Mode -eq 'Battery') {
-        $patterns=@('^EC34V/1 rev=222 (mv=(2[5-9][0-9]{2}|3[0-9]{3}|4[0-3][0-9]{2}|4400) pct=([0-9]|[1-9][0-9]|100) err=0|mv=-1 pct=-1 err=-[1-9][0-9]{0,9}) queries=[0-9]{1,10}$')
+        $patterns=@('^EC34V/1 rev=22[234] (mv=(2[5-9][0-9]{2}|3[0-9]{3}|4[0-3][0-9]{2}|4400) pct=([0-9]|[1-9][0-9]|100) err=0|mv=-1 pct=-1 err=-[1-9][0-9]{0,9}) queries=[0-9]{1,10}$')
     } elseif ($Mode -eq 'Health') {
         $cnt='[0-9]{1,10}'
         $radio = "^EC34H/1 interval=$cnt latency=$cnt sup=$cnt changes=$cnt kept=$cnt auth=$cnt edges=$cnt route=$cnt"
@@ -94,6 +102,11 @@ function ConvertFrom-Ec34Status {
             $frame = @()
             # Select the exact second line again on each fresh Health header.
             if ($Mode -eq 'Health') { $patterns[1] = $radioByRevision[$Matches[1]] }
+            # V22.4 adds a mandatory third line, possibly in the next serial read.
+            if ($Mode -eq 'Burst') {
+                if ($Matches[1] -eq '224') { $patterns = $burst224 }
+                else { $patterns = $burstBase }
+            }
         }
         if ($line -cnotmatch $patterns[$frame.Count]) {
             $frame = @()
@@ -148,7 +161,7 @@ if ($List -or !$Port) {
     }
     return
 }
-if (!$Mode) { throw 'Select Four, Unifying, Diagnostics, Bolt, Health, Battery, Att or Post with -Mode and -Port.' }
+if (!$Mode) { throw 'Select Four, Unifying, Diagnostics, Burst, Bolt, Health, Battery, Att or Post with -Mode and -Port.' }
 if (@($ports | Where-Object { $_ -eq $Port }).Count -ne 1) {
     throw 'Selected port is not a unique connected 1D50:615E USB CDC port.'
 }
@@ -158,6 +171,7 @@ $query = switch ($Mode) {
     'Battery'  { "ec34battery`r" }
     'Unifying' { "ec34u`r" }
     'Diagnostics' { "ec34diag`r" }
+    'Burst'       { "ec34burst`r" }
     'Att'     { "ec34att`r" }
     'Post'    { "ec34post`r" }
     'Health'  { "ec34health`r" }

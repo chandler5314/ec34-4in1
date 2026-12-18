@@ -1,11 +1,11 @@
-"""Build the EC34 V22.2 image in a prepared Windows checkout."""
+"""Build the EC34 V22.4 release in a prepared Windows checkout."""
 from pathlib import Path
 import argparse,hashlib,json,os,subprocess,sys
 d=Path(__file__).resolve().parent
 root=d.parents[1]
 four=root/"receiver-dev/four"
 env=Path(os.environ.get("EC34_BUILD_ENV",root/"ec34-review/build-env")).resolve()
-reference="c1698bc6fc79d96f4646deb79e1c6060792a4ac8346596ef01f39ba9cc6a414c"
+reference="5d85475e96248696aec552580a03692c24dad0a1ff809908a48591edd1ac05a0"
 
 def run(script,*a):
     subprocess.run([sys.executable,"-B","-u",str(script),*map(str,a)],cwd=root,check=True)
@@ -38,7 +38,12 @@ def main():
     for k,name in [('ble','ble'),('unifying','uni')]:
         assert meta[k]['sha256']==hashlib.sha256((four/name/'build/zephyr/zmk.bin').read_bytes()).hexdigest()
     print("Combined UF2",out/"EC34-4in1.uf2",sha)
+    release = root/"firmware"/"EC34-4in1.uf2"
+    same = release.is_file() and data == release.read_bytes()
+    print(f"UF2 byte-for-byte match with firmware/EC34-4in1.uf2: {same} ({len(data)} bytes)", flush=True)
+    if not same and (a.require_match or sha == reference):
+        raise SystemExit("Published UF2 missing or different from the release build")
     if sha!=reference:
-        print("WARNING: image differs from the V22.2 reference")
+        print("WARNING: image differs from the V22.4 release reference")
         if a.require_match:raise SystemExit(1)
 if __name__=="__main__":main()
