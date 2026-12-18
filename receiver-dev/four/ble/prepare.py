@@ -2,6 +2,7 @@
 import hashlib
 
 EXPECTED = {
+    "battery.c": "152753e9646ba980f33f79184f4c7b08b79716ff3b2da3a61f4c9f78d23a1fc4",
     "ble.c": "fcf8925613bcf7685053911a565cf897824a56adf0a63c5e6499c604a4f459c2",
     "hog.c": "2e8c12bb4197173d238a6be1e33abf2db5dedbd4a6cf29a83d5e2f6c79d4919b",
     "hid_listener.c": "160a47da3d916f8dc4bacc8c5b8dfc0b442aa11158291f5a29d36fcb64bea9cf",
@@ -36,6 +37,31 @@ def patch_app(source, app, root):
 
     for part in ("pilot.inc", "pair.inc", "keys.inc"):
         emit(part, (root / part).read_text(encoding="utf-8"))
+
+    # Serialize SAADC access with complete EC scans and Fn+7. Keep the ZMK
+    # idle/active timer and low-priority BAS/event publication unchanged.
+    battery_src = replace_span(read("battery.c"), "static int zmk_battery_update(",
+                               "    if (last_state_of_charge !=", """extern int ec34_battery_percent(void);
+static atomic_t ec34_periodic_level = ATOMIC_INIT(-ENODATA);
+
+static int zmk_battery_update(const struct device *battery) {
+    ARG_UNUSED(battery);
+    int rc = 0;
+    struct sensor_value state_of_charge = {.val1 = atomic_get(&ec34_periodic_level)};
+    if (state_of_charge.val1 < 0) return state_of_charge.val1;""")
+    battery_src = once(battery_src, "static void zmk_battery_timer(struct k_timer *timer) {",
+                       """static void ec34_periodic_sample(struct k_work *work) {
+    ARG_UNUSED(work);
+    atomic_set(&ec34_periodic_level, ec34_battery_percent());""")
+    battery_src = once(battery_src, "K_TIMER_DEFINE(battery_timer,", """K_WORK_DEFINE(ec34_sample_work, ec34_periodic_sample);
+
+static void zmk_battery_timer(struct k_timer *timer) {
+    ARG_UNUSED(timer);
+    k_work_submit(&ec34_sample_work);
+}
+
+K_TIMER_DEFINE(battery_timer,""")
+    emit("battery.c", battery_src)
 
     ble = read("ble.c")
     ble = once(ble, "RING_BUF_DECLARE(passkey_entries, PASSKEY_DIGITS);", "")

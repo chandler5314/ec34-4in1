@@ -91,12 +91,24 @@ Test-Ec34Frame Health $failed ($failed.TrimEnd() -split $eol)
 Test-Ec34Frame Health $hf221.TrimEnd() @()
 Test-Ec34Frame Health ($hf.Replace('rev=220','rev=221')) @()
 Test-Ec34Frame Health ($hf221.Replace('rev=221','rev=220')) @()
-Test-Ec34Frame Health ($hf221.Replace('rev=221','rev=222')) @()
+$hf222 = $hf221.Replace('rev=221','rev=222')
+Test-Ec34Frame Health $hf222 ($hf222.TrimEnd() -split $eol)
+Test-Ec34Frame Health ($hf221.Replace('rev=221','rev=223')) @()
+foreach ($value in 'mv=3450 pct=0 err=0','mv=3900 pct=61 err=0','mv=4200 pct=100 err=0','mv=-1 pct=-1 err=-61') {
+    $voltage = "EC34V/1 rev=222 $value queries=10"
+    Test-Ec34Frame Battery ($voltage + $eol) @($voltage)
+    Test-Ec34Frame Battery $voltage @()
+    Test-Ec34Frame Battery ($voltage + ' extra' + $eol) @()
+}
+foreach ($bad in 'mv=0 pct=100 err=0','mv=4500 pct=100 err=0','mv=3600 pct=101 err=0','mv=-1 pct=-1 err=0') {
+    Test-Ec34Frame Battery ("EC34V/1 rev=222 $bad queries=0" + $eol) @()
+}
+'PASS: V22.2 battery and health, invalid and missing readings, partial frames'
 foreach ($bad in 'auto=0','rc_auto=0','auto=-1 rc_auto=0','auto=1 rc_auto=x','rc_auto=0 auto=1',
                   'auto=0 rc_auto=0 extra','auto=12345678901 rc_auto=0','auto=1 rc_auto=-12345678901') {
     Test-Ec34Frame Health ($hf221.Replace('auto=0 rc_auto=0',$bad)) @()
 }
-foreach ($rev in 211,212,220,221) {
+foreach ($rev in 211,212,220,221,222) {
     $post=@(
         "EC34T/1 stale=0 overflow=0 timeout=0 errors=0 zeros=0 exhausted=0 rev=$rev"
         'EC34M/1 sent=1 errors=0 no_ccc=0 legacy=0 closes=0 reason=0'

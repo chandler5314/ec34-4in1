@@ -1,4 +1,4 @@
-"""Link the V22.1 BLE application after the base configuration step.
+"""Link the V22.2 BLE application after the base configuration step.
 Use build.py in the repository root to build and test both applications.
 """
 from pathlib import Path
@@ -56,6 +56,6 @@ def run():
     assert b'EC34A/1 mtu=' in app and b'ec34att' in app
     assert b'EC34P/1 n=' in app and b'ec34post' in app
     assert b'EC34H/1 ' in app and b'ec34health' in app
-    assert app.count(b'rev=221') == 2 and b'auto=%u rc_auto=%d' in app
+    assert app.count(b'rev=222') == 3 and b'auto=%u rc_auto=%d' in app
     print('PASS local ATT diagnostics',len(app),hashlib.sha256(app).hexdigest())
 if __name__=='__main__':run()

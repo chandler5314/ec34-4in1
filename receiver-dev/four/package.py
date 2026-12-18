@@ -27,6 +27,11 @@ def examine(kind):
     assert ("CONFIG_BT=y" in conf)==ble
     assert ("CONFIG_ZMK_BLE=y" in conf)==ble
     assert ("CONFIG_ESB=y" in conf)!=ble
+    assert {"CONFIG_SENSOR=y","CONFIG_ZMK_BATTERY_VOLTAGE_DIVIDER=y"} <= conf
+    assert ("CONFIG_ZMK_BATTERY_REPORTING=y" in conf)==ble
+    if ble:
+        assert "CONFIG_ZMK_BATTERY_REPORTING_FETCH_MODE_STATE_OF_CHARGE=y" in conf
+        assert "CONFIG_BT_BAS=y" in conf
     choices=(["BT_SMP_SC_PAIR_ONLY=y","BT_SMP_ENFORCE_MITM=y","BT_SMP_APP_PAIRING_ACCEPT=y",
               "BT_SETTINGS=y","ZMK_BLE_PASSKEY_ENTRY=y","BT_PASSKEY_KEYPRESS=y","BT_MAX_PAIRED=5",
               "BT_DIS_PNP_VID_SRC=2", "BT_DEVICE_APPEARANCE=961", "ZMK_HID_KEYBOARD_REPORT_SIZE=6"]
@@ -36,6 +41,10 @@ def examine(kind):
         f"FLASH_LOAD_OFFSET={base:#x}",f"FLASH_LOAD_SIZE={upper-base:#x}"]:
         assert "CONFIG_"+assignment in conf,assignment
     dts=(fw/"zephyr.dts").read_text("utf8")
+    assert 'zmk,battery = &vbatt;' in dts
+    assert re.search(r'vbatt: vbatt\s*\{[^}]*io-channels = < &adc 0x5 >;',dts)
+    assert re.search(r'channel@5\s*\{[^}]*zephyr,input-positive = < 0x6 >;',dts)
+    assert re.search(r'channel@1\s*\{[^}]*zephyr,input-positive = < 0x5 >;',dts)
     assert f"zephyr,code-partition = &ec34_{kind};" in dts
     for name,start,size in (("sd_partition",0,BASE),("code_partition",BASE,BLE-BASE),("ec34_ble",BLE,UNI-BLE),
                             ("ec34_uni",UNI,END-UNI),("ec34_choice",END,8192),
@@ -50,7 +59,7 @@ def examine(kind):
     # emit a report on the Fn layer or invoke a one-key bootloader.
     expected=["trans"] * 34
     for index,command in {
-        18:"ec_mode 0x8", 19:"none" if ble else "ecu 0x1",
+        17:"ec_mode 0x14", 18:"ec_mode 0x8", 19:"none" if ble else "ecu 0x1",
         21:"ec_mode 0x1", 22:"ec_mode 0x2", 23:"ec_mode 0x3",
         24:"kp 0xc00e9", 25:"ec_mode 0x6", 26:"ec_mode 0x4", 27:"ec_mode 0x0",
         28:"none", 29:"kp 0xc00e2", 30:"kp 0xc00ea", 31:"kp 0xc00e9",
@@ -98,6 +107,7 @@ def examine(kind):
     link=(fw/"zmk.map").read_text("utf8",errors="replace")
     bin=(fw/"zmk.bin").read_bytes()
     assert len(bin)+base<=upper and b'EC34F/1' in bin and b"%6d\0" not in bin
+    assert b"EC34V/1 rev=222" in bin and b"ec34battery" in bin
     for symbol in ("ec34_choice_save","_k_thread_data_ec34_selector_thread",
                    "shell_cmd_ec34_","kscan_gpio_ec.c.obj"):
         assert symbol in link,symbol
@@ -200,12 +210,12 @@ def release():
         (OUT/f).write_bytes((ROOT/f).read_bytes())
     assert parse((OUT/report["file"]).read_bytes())==app
     print("PASS",OUT/report["file"],report["sha256"],flush=True)
-    for name in ("README.md","EC34.html","EC34-Fn-V21.2-A4.pdf"):
+    for name in ("README.md","EC34.html","EC34-Fn-V22.2-A4.pdf"):
         (OUT/name).write_bytes((ROOT.parents[1]/"firmware"/name).read_bytes())
     package_zip()
 
 def package_zip():
-    paths=[OUT/f for f in ("EC34-4in1.uf2","read-status.ps1","check-dongles.ps1","checks.json","README.md","EC34.html","EC34-Fn-V21.2-A4.pdf")]
+    paths=[OUT/f for f in ("EC34-4in1.uf2","read-status.ps1","check-dongles.ps1","checks.json","README.md","EC34.html","EC34-Fn-V22.2-A4.pdf")]
     assert SHA((OUT/"EC34-4in1.uf2").read_bytes()) == json.loads((OUT/"checks.json").read_text("utf8"))["sha256"]
     for file,name in ((ROOT.parent/"nordic-esb/LICENSE","Nordic.txt"),
                       (ROOT.parent/"unifying/deps/unifying/LICENSE","Unifying-GPLv3.txt")):

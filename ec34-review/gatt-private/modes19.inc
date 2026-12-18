@@ -1,5 +1,5 @@
 
-/* Fn+0 overlays the existing blue LED only. Both engines keep running their
+/* Fn+0 and Fn+7 overlay the blue LED. Both engines keep running their
  * own pattern, so the latest underlying state is available on handoff. */
 extern bool ec34_led_priority(void);
 extern void ec34_led_raw(bool on);
@@ -7,7 +7,7 @@ void ec34_led_normal(bool on);
 void ec34_show_mode(void);
 static struct k_spinlock hint19_lock;
 static struct {
-    bool normal, active, interrupted;
+    bool normal, active, interrupted, sample, unavailable;
     uint8_t mode, count, step;
 } hint19;
 
@@ -49,14 +49,28 @@ static void hint19_schedule(uint32_t delay) {
         k_spin_unlock(&hint19_lock, key);
     }
 }
+static bool hint19_abort(bool priority) {
+    return !hint19.active || hint19.interrupted || priority || !atomic_get(&ready) ||
+           atomic_get(&switching) || atomic_get(&current_mode) != hint19.mode;
+}
 static void hint19_tick(struct k_work *work) {
     ARG_UNUSED(work);
     bool priority = ec34_led_priority();
     k_spinlock_key_t key = k_spin_lock(&hint19_lock);
+    if (hint19.sample && !hint19_abort(priority)) {
+        /* One fresh conversion outside the lock, between matrix sweeps.
+         * The running hint owns the LED until it finishes or is cancelled. */
+        hint19.sample = false;
+        k_spin_unlock(&hint19_lock, key);
+        int pct = ec34_battery_percent();
+        atomic_inc(&battery22_queries);
+        priority = ec34_led_priority();
+        key = k_spin_lock(&hint19_lock);
+        hint19.unavailable = pct < 0 || pct > 100;
+        hint19.count = hint19.unavailable || !pct ? 1 : (pct + 19) / 20;
+    }
     uint8_t step = hint19.step;
-    if (!hint19.active || hint19.interrupted || priority ||
-        atomic_get(&switching) || atomic_get(&current_mode) != hint19.mode ||
-        step > 2U * hint19.count) {
+    if (hint19_abort(priority) || step > 2U * hint19.count) {
         hint19_end_locked();
         k_spin_unlock(&hint19_lock, key);
         return;
@@ -64,14 +78,15 @@ static void hint19_tick(struct k_work *work) {
     /* Darkness at each end separates the count from the previous and next
      * state, including when the connection LED is already solid. */
     bool on = (step & 1U) != 0;
-    uint32_t delay = !step ? 240U : on ? 160U : step == 2U * hint19.count ? 480U : 180U;
+    uint32_t lit_ms = hint19.unavailable ? 1500U : 160U;
+    uint32_t delay = !step ? 240U : on ? lit_ms : step == 2U * hint19.count ? 480U : 180U;
     hint19.step++;
     ec34_led_raw(on);
     k_spin_unlock(&hint19_lock, key);
     hint19_schedule(delay);
 }
 
-void __attribute__((noinline)) ec34_show_mode(void) {
+static void hint19_begin(bool battery) {
     if (!atomic_get(&ready) || atomic_get(&switching) || ec34_led_priority()) return;
     uint32_t mode = (uint32_t)atomic_get(&current_mode);
     uint8_t count = ec34_mode_pulses(mode);
@@ -81,6 +96,8 @@ void __attribute__((noinline)) ec34_show_mode(void) {
     if (start) {
         hint19.mode = (uint8_t)mode;
         hint19.count = count;
+        hint19.sample = battery;
+        hint19.unavailable = false;
         hint19.step = 0;
         hint19.interrupted = false;
         hint19.active = true;
@@ -88,3 +105,6 @@ void __attribute__((noinline)) ec34_show_mode(void) {
     k_spin_unlock(&hint19_lock, key);
     if (start) hint19_schedule(0);
 }
+
+void __attribute__((noinline)) ec34_show_mode(void) { hint19_begin(false); }
+void __attribute__((noinline)) ec34_show_battery(void) { hint19_begin(true); }

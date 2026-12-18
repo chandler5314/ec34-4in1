@@ -7,7 +7,7 @@ List matching USB CDC ports, or read EC34 keyboard status on one chosen port.
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('Unifying', 'Bolt', 'Four', 'Diagnostics','Att','Post','Health')] [string] $Mode,
+    [ValidateSet('Unifying', 'Bolt', 'Four', 'Diagnostics','Att','Post','Health','Battery')] [string] $Mode,
     [ValidatePattern('\ACOM[1-9][0-9]{0,4}\z')] [string] $Port,
     [ValidateRange(1, 30)] [int] $Count = 1,
     [switch] $List
@@ -44,15 +44,18 @@ function ConvertFrom-Ec34Status {
             "^EC34D/1 uptime_ms=$countPattern sessions=$countPattern losses=$countPattern recoveries=$countPattern fast=$countPattern offline=$countPattern$"
             "^EC34D/1 last_ms=$countPattern cause=(none|report|tick|overflow|radio) rc=$num$"
         )
+    } elseif ($Mode -eq 'Battery') {
+        $patterns=@('^EC34V/1 rev=222 (mv=(2[5-9][0-9]{2}|3[0-9]{3}|4[0-3][0-9]{2}|4400) pct=([0-9]|[1-9][0-9]|100) err=0|mv=-1 pct=-1 err=-[1-9][0-9]{0,9}) queries=[0-9]{1,10}$')
     } elseif ($Mode -eq 'Health') {
         $cnt='[0-9]{1,10}'
         $radio = "^EC34H/1 interval=$cnt latency=$cnt sup=$cnt changes=$cnt kept=$cnt auth=$cnt edges=$cnt route=$cnt"
         $radioByRevision = @{
             '220' = $radio + '$'
             '221' = $radio + " auto=$cnt rc_auto=$num$"
+            '222' = $radio + " auto=$cnt rc_auto=$num$"
         }
         $patterns=@(
-            "^EC34H/1 rev=(220|221) ms=$cnt stage=[0-6] age=$cnt level=[0-4] sub=[0-3] sessions=$cnt drops=$cnt reason=$cnt$"
+            "^EC34H/1 rev=(220|221|222) ms=$cnt stage=[0-6] age=$cnt level=[0-4] sub=[0-3] sessions=$cnt drops=$cnt reason=$cnt$"
             $radioByRevision['220']
             "^EC34H/1 done=$cnt peak=$cnt late=$cnt slow=$cnt err=$num usb=$cnt scan=$cnt gaps=$cnt$"
             "^EC34H/1 adv=$cnt arc=$num relink=$cnt cause=[0236] rc=$num event=$cnt full=$cnt$"
@@ -105,7 +108,7 @@ function ConvertFrom-Ec34Status {
                 $lines[$before] -cmatch "^EC34M/1 sent=$cnt errors=$cnt no_ccc=$cnt legacy=$cnt closes=$cnt reason=$cnt$") {
                 $frame = @($lines[$before]) + $frame
                 if ($before -ge 1 -and
-                    $lines[$before - 1] -cmatch "^EC34T/1 stale=$cnt overflow=$cnt timeout=$cnt errors=$cnt zeros=$cnt exhausted=$cnt( rev=(21[12]|22[01]))?$") {
+                    $lines[$before - 1] -cmatch "^EC34T/1 stale=$cnt overflow=$cnt timeout=$cnt errors=$cnt zeros=$cnt exhausted=$cnt( rev=(21[12]|22[012]))?$") {
                     $frame = @($lines[$before - 1]) + $frame
                 }
             }
@@ -145,13 +148,14 @@ if ($List -or !$Port) {
     }
     return
 }
-if (!$Mode) { throw 'Select Four, Unifying, Diagnostics, Bolt, Health, Att or Post with -Mode and -Port.' }
+if (!$Mode) { throw 'Select Four, Unifying, Diagnostics, Bolt, Health, Battery, Att or Post with -Mode and -Port.' }
 if (@($ports | Where-Object { $_ -eq $Port }).Count -ne 1) {
     throw 'Selected port is not a unique connected 1D50:615E USB CDC port.'
 }
 
 $query = switch ($Mode) {
     'Four'     { "ec34`r" }
+    'Battery'  { "ec34battery`r" }
     'Unifying' { "ec34u`r" }
     'Diagnostics' { "ec34diag`r" }
     'Att'     { "ec34att`r" }

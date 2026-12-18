@@ -15,8 +15,8 @@ from test_journal import (Journal, ROOT, SP, RAM, STOP, REGS, ERASED, MASK,
 
 CLIENT_SP = SP - 0x3000
 KEYS, MEDIA, INVALID = RAM + 0x31000, RAM + 0x31100, RAM + 0x31200
-SHOW = 19
-FN = {AUTO: 18, 1: 21, 2: 22, 3: 23, UNI: 25, BOLT: 26, USB: 27, SHOW: 32}
+SHOW, BATTERY = 19, 20
+FN = {BATTERY: 17, AUTO: 18, 1: 21, 2: 22, 3: 23, UNI: 25, BOLT: 26, USB: 27, SHOW: 32}
 EBUSY, TIMEOUT = -16, -116
 TICKS = 32768
 FOREVER = (1 << 64) - 1
@@ -26,7 +26,7 @@ class Switch(Journal):
     def __init__(self, engine):
         self.ble = engine == "ble"
         super().__init__(ROOT / engine / "build/zephyr/zmk.elf")
-        mocks = ["ec34_show_mode", "z_impl_k_sleep", "z_impl_k_msgq_put", "z_impl_k_msgq_get",
+        mocks = ["ec34_show_mode", "ec34_show_battery", "z_impl_k_sleep", "z_impl_k_msgq_put", "z_impl_k_msgq_get",
                  "sys_reboot", "zmk_usb_is_hid_ready", "shell_fprintf_normal"]
         if self.ble:
             mocks += ["sys_clock_tick_get", "bt_le_adv_start", "bt_le_adv_stop", "ec34_health22_poll",
@@ -183,6 +183,8 @@ class Switch(Journal):
         result = 0
         if name == "ec34_show_mode":
             self.shown.append(self.read("current_mode"))
+        elif name == "ec34_show_battery":
+            self.shown.append(BATTERY)
         elif name == "ec34_health22_poll":
             assert self.read("current_mode")==BOLT and self.read("route")==2 and self.slot==3
             assert not self.read("switching") and not self.read("pilot_limited")
@@ -320,6 +322,11 @@ def test_fn0(j):
         assert j.shown == old_calls and state() == before
         j.client("mode_released", j.bindings[SHOW])
         assert j.shown == old_calls + [mode]
+        assert state() == before and j.client("ec34_selected") == mode
+        j.client("mode_pressed", j.bindings[BATTERY])
+        assert j.shown == old_calls + [mode] and state() == before
+        j.client("mode_released", j.bindings[BATTERY])
+        assert j.shown == old_calls + [mode, BATTERY]
         assert state() == before and j.client("ec34_selected") == mode
         assert j.client("ec34_mode_pulses", mode) == {UNI:1, BOLT:2, USB:3, 1:4, 2:5, 3:6, AUTO:8}[mode]
 
@@ -542,7 +549,7 @@ if __name__ == "__main__":
     for firmware in (ble, uni):
         test_idle_and_rejections(firmware)
         test_fn0(firmware)
-    print("PASS: physical Fn+0 release only, no route/flash/pairing changes, retained media keys")
+    print("PASS: physical Fn+0/7 release only, no route/flash/pairing changes, retained media keys")
     print("PASS: linked Fn bindings, read-only status, idle, held keys and queue guards")
     test_local_and_rollback(ble)
     print("PASS: delayed BLE / USB fallback, profile changes, slot conflicts and flash rollback")

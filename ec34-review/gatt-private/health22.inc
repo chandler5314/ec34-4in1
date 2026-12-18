@@ -212,7 +212,7 @@ static int h22_status(const struct shell *sh,size_t argc,char **argv) {
     ARG_UNUSED(argc);
     ARG_UNUSED(argv);
 #define H22(x) ((unsigned int)atomic_get(&(x)))
-    shell_print(sh,"EC34H/1 rev=221 ms=%u stage=%u age=%u level=%u sub=%u sessions=%u drops=%u reason=%u",
+    shell_print(sh,"EC34H/1 rev=222 ms=%u stage=%u age=%u level=%u sub=%u sessions=%u drops=%u reason=%u",
                 k_uptime_get_32(),H22(h22_stage),H22(h22_age),H22(h22_level),H22(h22_sub),
                 H22(h22_seen),H22(ec34_bolt_closes),H22(ec34_bolt_reason));
     shell_print(sh,"EC34H/1 interval=%u latency=%u sup=%u changes=%u kept=%u auth=%u edges=%u route=%u auto=%u rc_auto=%d",

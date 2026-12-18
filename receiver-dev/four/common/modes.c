@@ -10,6 +10,7 @@
 #include <zmk/usb.h>
 #include <zmk/hid.h>
 #include "choice.h"
+#include "battery22.h"
 
 extern int ec34_choice_save(uint32_t mode);
 extern uint32_t ec34_selected(void);

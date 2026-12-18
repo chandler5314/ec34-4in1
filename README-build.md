@@ -1,8 +1,11 @@
 # 构建 EC34 四模固件
 
-V22.1 使用 Python 3.13.9 x64。初次执行 `python -B build.py --setup --require-match`，已有完整工具链时执行 `python -B build.py --require-match`。构建结束后整合包在 `dist/`，EC34 只需刷一次完整 UF2。键位沿用 V21.2。
+V22.2 使用 Python 3.13.9 x64。初次执行 `python -B build.py --setup --require-match`，已有完整工具链时执行 `python -B build.py --require-match`。构建结束后整合包在 `dist/`，EC34 只需刷一次完整 UF2。Fn + 7 查电量，保留 V22.1 其他键位。
 
-## V22.1 排查入口
+## V22.2 排查入口
+
+- 电池采样在 `receiver-dev/four/common/battery22.h`。当前版本的 ZMK 分压驱动用 io-channel 数字选择实际 AIN。PCB 的 BATTERY_MONITOR 接 AIN5，分压电阻为 820 kΩ 与 2 MΩ。定时采样和 Fn + 7 都在系统工作队列执行，避开扫描中途插入电池转换。蓝牙上报仍用低优先级队列，优联仅按需采样。
+- 闪灯在 `ec34-review/gatt-private/modes19.inc`，测试见 `receiver-dev/four/test_led19_elf.py`。更新背贴可使用 `tools/print_fn.py`，编译固件只需要已生成的 PDF。
 
 - `ec34-review/gatt-private/arm22.py` 中的 `host221()` 在 ARM 模拟器中执行链接后的 Zephyr `deferred_work`。模拟连接和底层提交，核对 C548 的 `6 / 60 / 400`、相邻值、普通蓝牙三个槽、应用主动请求及调参计数。Zephyr 结构偏移或标志位变动会触发 `health22.py` 注入的编译期检查。
 
@@ -16,11 +19,12 @@ V22.1 使用 Python 3.13.9 x64。初次执行 `python -B build.py --setup --requ
 
 | 版本 | 分支 |
 | --- | --- |
-| V22.1 | `main` |
+| V22.2 | `main` |
+| V22.1 | [`backup-v22.1`](https://github.com/chandler5314/ec34-4in1/tree/backup-v22.1) |
 | V21.2 | `backup-v21.2` |
 | V19 | `backup-v19` |
 
-绿色通过后，在该次运行的 Artifacts 下载 **EC34-4in1**。解压后只刷完整的 `EC34-4in1.uf2`。构建不会写入键盘。V22.1 与 V21.2 的 ZIP 均含按键速查、离线键位图和同一份 A4 背贴 PDF。
+绿色通过后，在该次运行的 Artifacts 下载 **EC34-4in1**。解压后只刷完整的 `EC34-4in1.uf2`。构建不会写入键盘。V22.2 的 ZIP 已包含新的 A4 背贴、按键速查和离线键位图。
 
 ## 在 Windows 上构建
 

@@ -196,9 +196,11 @@ def mode_worker(s):
             continue;
         }
 ''' + marker)
-    s=once(s,"static int mode_released(", "void ec34_show_mode(void);\nstatic int mode_released(")
+    s=once(s,"static int mode_released(", "void ec34_show_mode(void);\nvoid ec34_show_battery(void);\nstatic int mode_released(")
     needle="    uint32_t mode=b->param1;"
-    s=once(s,needle,needle+"\n    if (mode==19U) { ec34_show_mode(); return ZMK_BEHAVIOR_OPAQUE; }")
+    s=once(s,needle,needle+"""
+    if (mode==19U) { ec34_show_mode(); return ZMK_BEHAVIOR_OPAQUE; }
+    if (mode==20U) { ec34_show_battery(); return ZMK_BEHAVIOR_OPAQUE; }""")
     return s+"\n"+(Path(__file__).parent/'modes19.inc').read_text('utf8')+"\n"+(Path(__file__).parent/'boot19.inc').read_text('utf8')
 
 import profile18
