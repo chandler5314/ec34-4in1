@@ -1,24 +1,26 @@
 {
   "file": "EC34-4in1.uf2",
-  "sha256": "a08b265b5f751cf5521c851dcd2727dcd468c584692befea669ed619148ff0a9",
-  "bytes": 1044480,
-  "blocks": 2040,
+  "sha256": "f29c027090060ca316aacc3988af94ab2bd62f4a91836c6257e29fe3ed481cc9",
+  "bytes": 1044992,
+  "blocks": 2041,
   "flash_start": "0x26000",
-  "flash_end_exclusive": "0xa5800",
+  "flash_end_exclusive": "0xa5900",
   "family": "0xada52840",
   "mode_journal": "[0xe8000,0xea000)",
   "zmk_storage": "[0xec000,0xf4000)",
   "ble": {
     "offset": "0x28000",
-    "size": 224492,
-    "sha256": "2a86db37eaa2e9c7d622167f7b3eb7775c55ab044cf68e3677445cf78c2f8db7",
-    "scanner_sha256": "8894d881c25b0eaa10028283f1aae33587bebe1d1e2b860947b984a2be0f6ee5"
+    "size": 225176,
+    "sha256": "a84ac1b5bdbf0998cd93a649b853ea5199f96a7f7dd602e0b3ab60699b7163bc",
+    "scanner_sha256": "5c674623afa774d8232f85327278c52b3b1f0430ba50e962654ea06eeddfe447",
+    "scheduler_sha256": "a1382d5b8e3815048f2d6c1e2207f4f082a6e4c9a28b4f78f2ff466fc9f2dabf"
   },
   "unifying": {
     "offset": "0x90000",
-    "size": 87948,
-    "sha256": "9ee872c60cdb56779a4cc7a02aef62fee98e15a2a7e89f6ae18643dd60faba63",
-    "scanner_sha256": "8894d881c25b0eaa10028283f1aae33587bebe1d1e2b860947b984a2be0f6ee5"
+    "size": 88228,
+    "sha256": "4f6df500e0d5ecaeb66560ac91987c70d18693f913e0047afcd50309fcc6abc6",
+    "scanner_sha256": "5c674623afa774d8232f85327278c52b3b1f0430ba50e962654ea06eeddfe447",
+    "scheduler_sha256": "a1382d5b8e3815048f2d6c1e2207f4f082a6e4c9a28b4f78f2ff466fc9f2dabf"
   },
   "boot_selector_simulated": true,
   "keyboard_hardware_tested": false,

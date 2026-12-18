@@ -50,11 +50,28 @@ static void ec34_media4(uint8_t *dst, const struct zmk_hid_consumer_report_body 
         dst[n++]=(uint8_t)(key>>8);
     }
 }
-/* Do not push media usages into a receiver's cached report ID 2.
- * Only a fresh, full ID 3 reference read on this link enables media. */
+/* The dedicated identity is only assigned to the ID 3 report layout.
+ * A bonded client can restore its consumer CCC without rereading 0x2908.
+ * Legacy shared-identity peers may still cache ID 2 and need a fresh read.
+ * Call only after ec34_secure4 verifies destination, identity, L4 and bond. */
 static atomic_t media_seen4;
+atomic_t ec34_media_sent, ec34_media_errors, ec34_media_no_ccc, ec34_media_old;
+atomic_t ec34_bolt_closes, ec34_bolt_reason;
+static bool ec34_media_ready(struct bt_conn *conn, const struct bt_gatt_attr *value) {
+    if (!bt_gatt_is_subscribed(conn,value,BT_GATT_CCC_NOTIFY)) {
+        atomic_inc(&ec34_media_no_ccc);
+        return false;
+    }
+    if (ec34_local_id(3) == 1 || atomic_test_bit(&media_seen4,bt_conn_index(conn)))
+        return true;
+    atomic_inc(&ec34_media_old);
+    return false;
+}
 static void ec34_media_closed(struct bt_conn *conn,uint8_t reason) {
-    ARG_UNUSED(reason);
+    if (ec34_on4(conn)) {
+        atomic_set(&ec34_bolt_reason, reason);
+        atomic_inc(&ec34_bolt_closes);
+    }
     atomic_clear_bit(&media_seen4,bt_conn_index(conn));
 }
 BT_CONN_CB_DEFINE(ec34_media_cb) = {.disconnected=ec34_media_closed};
@@ -87,7 +104,7 @@ BT_CONN_CB_DEFINE(ec34_media_cb) = {.disconnected=ec34_media_closed};
     }''')
         a='        bt_security_t needed = packet.slot == 3 ? BT_SECURITY_L4 : BT_SECURITY_L2;'
         idx=s.index(a)
-        guard=' || !atomic_test_bit(&media_seen4,bt_conn_index(conn))' if kind=='consumer' else ''
+        guard=' || !ec34_media_ready(conn,&hog_svc.attrs[10])' if kind=='consumer' else ''
         s=s[:idx]+'''        uint8_t value['''+str(size)+'''];
         bt_security_t level=bt_conn_get_security(conn);
         if (packet.slot==3 && level==BT_SECURITY_L4) {
@@ -100,10 +117,23 @@ BT_CONN_CB_DEFINE(ec34_media_cb) = {.disconnected=ec34_media_closed};
             notify_params.len=sizeof(value);
         }
         bt_security_t needed = packet.slot==3 ? BT_SECURITY_L4 : BT_SECURITY_L2;'''+s[idx+len(a):]
+    # Only the consumer callback uses attribute 9 (value 10).
     assert s.count('int err = bt_conn_get_security(conn) >= needed ?')==2
+    start=s.index('.attr = &hog_svc.attrs[9]')
+    idx=s.index('        if (err == -EPERM && active)',start)
+    s=s[:idx]+"""        if (packet.slot == 3 && level == BT_SECURITY_L4) {
+            if (!err) atomic_inc(&ec34_media_sent);
+            else atomic_inc(&ec34_media_errors);
+        }
+"""+s[idx:]
     return s.replace('int err = bt_conn_get_security(conn) >= needed ?', 'int err = level >= needed ?')
 
 def tests(src):
+    src=_one(src,'    elif name == "bt_gatt_notify_cb":','''    elif name == "bt_gatt_is_subscribed":
+        assert a==CONN and b==symbols["attr_hog_svc"]+10*20 and uc.reg_read(UC_ARM_REG_R2)==1
+        result=int(data.get("media_sub",True))
+    elif name == "bt_gatt_notify_cb":''')
+    src=_one(src,'"bt_conn_set_security", "bt_gatt_notify_cb"):', '"bt_conn_set_security", "bt_gatt_is_subscribed", "bt_gatt_notify_cb"):')
     src=_one(src,'b == symbols["pilot_check_bond"]','b in (symbols["pilot_check_bond"],symbols["ec34_hog_bond"])')
     src=_one(src,'    assert call(getter, CONN, 0, BYTE, 8, 0) == 8','''    assert call(getter, CONN, 0, BYTE, 8, 0) == 0xfffffff8
     data["bond"]=bytes(cpu.mem_read(DST,7))
@@ -114,7 +144,8 @@ def tests(src):
     src=_one(src,a,'''select(3,2)
 data.update(level=4,override=2,bond=peer)
 fouraddr=symbols["profiles"]+3*22+15
-cpu.mem_write(fouraddr,peer)
+before_media=bytes(cpu.mem_read(fouraddr-15,22))
+cpu.mem_write(fouraddr-15,oldtag+peer)
 ref=symbols["attr_hog_svc"]+12*20
 def report4(fn,attr,n,off=0):
     k=call(fn,CONN,attr,BYTE,n,off)
@@ -146,6 +177,49 @@ for typ,v,w in [("keyboard",bytes([5,0xaa,4,5,6,7,8,9]),bytes([5,4,5,6,7,8,9])),
         assert data["notify"]==([w] if verified or typ=="keyboard" else [])
         call("ec34_media_closed",CONN,19)
         assert not read("media_seen4") and not data["refs"]
+# The dedicated V18+ identity reconnects without a fresh Report Reference.
+def media20(usage, expected, later=3):
+    select(3,2)
+    data.update(body_size=12,wanted_slot=3,notify=[],requests=[])
+    cpu.mem_write(BYTE,struct.pack("<6H",usage,0,0,0,0,0))
+    assert call("zmk_hog_send_consumer_report",BYTE)==0
+    select(later,2)
+    call("send_consumer_report_callback",0)
+    assert not data["refs"] and data["pending"] is None
+    assert data["notify"]==([struct.pack("<HH",usage,0)] if expected else []), (usage, data["notify"])
+    select(3,2)
+
+assert not read("media_seen4")
+media20(0xe2,False)
+cpu.mem_write(fouraddr-15,newtag+peer)
+assert call("ec34_local_id",3)==1
+for usage in (0xe2,0xea,0xe9):
+    call("ec34_media_closed",CONN,19)
+    assert not read("media_seen4")
+    media20(usage,True)
+    media20(0,True)
+data["media_sub"]=False
+media20(0xe9,False)
+assert report4("read_hids_report_ref",ref,2)==bytes([3,1])
+media20(0xe9,False)
+data["media_sub"]=True
+call("ec34_media_closed",CONN,19)
+data["level"]=3
+media20(0xea,False)
+data["level"]=4
+data["bond"]=None
+media20(0xea,False)
+data["bond"]=peer
+data["force_id"]=0
+media20(0xea,False)
+data.pop("force_id")
+media20(0xe9,False,later=1)
+assert read("ec34_media_sent")>=6 and read("ec34_media_no_ccc")>=2
+assert read("ec34_media_old")>=1 and read("ec34_bolt_closes")>=3
+assert read("ec34_bolt_reason")==19
+cpu.mem_write(fouraddr-15,before_media)
+cpu.mem_write(fouraddr,peer)
+print("PASS Bolt cached ID3 mute, volume down/up, release, CCC, L4, destination, identity and legacy guards")
 assert report4("read_hids_report_ref",ref,2)==bytes([3,1])
 print("PASS: authenticated fourth 7-byte keyboard, filtered media ID3, old media cache suppression, map and reads")
 '''+a)

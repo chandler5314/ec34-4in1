@@ -1,8 +1,14 @@
-# EC34 四模静电容键盘 · 第十九版
+# EC34 四模静电容键盘 · V20 候选版
 
-**[下载固件包 ZIP](https://github.com/chandler5314/ec34-4in1/raw/main/firmware/EC34-4in1.zip)** · [只下载 UF2](https://github.com/chandler5314/ec34-4in1/raw/main/firmware/EC34-4in1.uf2) · [配对说明](PAIRING.md) · [从源码构建](README-build.md)
+**[下载固件包 ZIP](https://github.com/chandler5314/ec34-4in1/raw/test-p0-media-v20/firmware/EC34-4in1.zip)** · [只下载 UF2](https://github.com/chandler5314/ec34-4in1/raw/test-p0-media-v20/firmware/EC34-4in1.uf2) · [配对说明](PAIRING.md) · [从源码构建](README-build.md)
 
-适用于 EC34（E73 / nRF52840）。刷入一个 UF2 即可在优联、Bolt、USB 和普通蓝牙之间切换。两只接收器和数据线可以同时插着。已配对的设备无需重新配对。
+适用于 EC34（E73 / nRF52840）。刷入一个 UF2 即可在优联、Bolt、USB 和普通蓝牙之间切换。两只接收器和数据线可以同时插着。沿用 V19 的键位、配对记录和静电容触发设置。
+
+**此版仅做离线验证，尚未刷机。** [V19 实机版仍在 main](https://github.com/chandler5314/ec34-4in1/tree/main)。
+
+- USB HID 就绪时，空闲扫描按 10 ms 运行。电池空闲维持 30 ms，发现疑似动作后改为每 10 ms 确认。按下仍需连续 3 次，松开仍需 2 次。
+- Bolt 回连时，已绑定的独立身份在加密认证通过且接收器已订阅媒体报告后，可继续发送静音和音量键，无需接收器再次读取报告编号。
+- Bolt 首次连接仍亮蓝灯 5 秒，同一模式下再次连上改为短亮 0.2 秒。断开等待时仍慢闪。[查看离线验证与诊断说明](RESULTS.md)
 
 ## 按键
 
@@ -25,7 +31,7 @@
 ## 刷入固件
 
 1. 下载并解压固件包，用 USB 数据线连接 EC34。
-2. 第十九版先按住 **Fn**，再按住**小键盘 Enter**，最后加按右下角 **. / Del**。三键一起保持 **2 秒**，出现引导盘后松手。从第十八版升级时，用旧版的 **Fn + 5** 进入引导盘。
+2. V19 和 V20 先按住 **Fn**，再按住**小键盘 Enter**，最后加按右下角 **. / Del**。三键一起保持 **2 秒**，出现引导盘后松手。从第十八版升级时，用旧版的 **Fn + 5** 进入引导盘。
 3. 将 `EC34-4in1.uf2` 复制到引导盘，等待自动重启。包内的 `EC34.html` 可离线查看和打印键位图。
 
 [按键速查](firmware/README.md) · [验证范围](RESULTS.md) · [源码与许可](NOTICE.md)

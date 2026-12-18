@@ -77,6 +77,7 @@ def inventory(elfpath):
     assert categories == [(1,8,0x1801),(9,15,0x1800),(16,20,0x180f),
                           (21,27,0x180a),(28,42,0x1812),(43,55,0xfd72)], categories
     assert handles[27] == 0x2a50 and handles[32] == 0x2a4b and handles[35] == 0x2902
+    assert [handles[h] for h in (37,38,39,40)] == [0x2803,0x2a4d,0x2902,0x2908]
     print('PASS static GATT service ranges', [(a,b,hex(u)) for a,b,u in categories])
 
 

@@ -61,8 +61,22 @@ def examine(kind):
         assert actual==want,(kind,index,actual,want)
     original=ROOT.parents[1]/"ec34-review/v2-source/config"
     scanner="tako_drivers/kscan/kscan_gpio_ec.c"
-    for f in (scanner,"boards/shields/tako/tako.dtsi"):
-        assert (home/"config"/f).read_bytes()==(original/f).read_bytes()
+    # V20 only changes the scan scheduler. Lock both applications to the
+    # same driver, physical matrix, ADC readout and exact V19 decision code.
+    matrix="boards/shields/tako/tako.dtsi"
+    assert (home/"config"/matrix).read_bytes()==(original/matrix).read_bytes()
+    driver=(home/"config"/scanner).read_bytes()
+    assert driver==(ROOT/("uni" if ble else "ble")/"config"/scanner).read_bytes()
+    stock=(original/scanner).read_text("utf8")
+    current=driver.decode("utf8")
+    for first,last in (("#define WAIT_DISCHARGE", "// clang-format on"),
+                       ("static int state_index_rc", "static int kscan_ec_configure"),
+                       ("  /* Power on */", "  ec34_scan_finish(data, started);")):
+        previous_end="\n}\n\nstatic int kscan_ec_init" if first.startswith("  /*") else last
+        old=stock[stock.index(first):stock.index(previous_end)]
+        new=current[current.index(first):current.index(last)]
+        assert old.rstrip()==new.rstrip(), (kind,first)
+    assert "ec34_scan_activity(data, ev->state)" in current
     def layer(d):
         return (d/"boards/shields/tako/tako.keymap").read_text("utf8").split("default_layer {")[1].split("FN_layer {")[0].split()
     assert layer(home/"config")==layer(original)
@@ -88,7 +102,8 @@ def examine(kind):
         for symbol in ("unifying_encrypted_keystroke","unifying_pair","unifying_connect",
                        "__wrap_zmk_endpoint_send_report","ec34_uni_pause"):
             assert symbol in link,symbol
-    return bin,dict(offset=hex(base),size=len(bin),sha256=SHA(bin),scanner_sha256=SHA((original/scanner).read_bytes()))
+    return bin,dict(offset=hex(base),size=len(bin),sha256=SHA(bin),scanner_sha256=SHA(driver),
+                    scheduler_sha256=SHA((ROOT/"common/scan20.h").read_bytes()))
 
 def encode(data):
     pages=(len(data)+255)//256

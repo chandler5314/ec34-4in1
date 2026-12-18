@@ -13,6 +13,7 @@
 #include <zephyr/drivers/kscan.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/sys/util.h>
+#include <zmk/usb.h>
 #include <zmk/event_manager.h>
 #include <zmk/events/activity_state_changed.h>
 
@@ -84,7 +85,15 @@ const uint16_t release_threshold[] = {
 #endif
 // clang-format on
 
+struct ec34_scan_clock {
+    struct k_spinlock lock;
+    bool enabled;
+    uint32_t period_ms;
+    enum zmk_activity_state state;
+};
+
 struct kscan_ec_data {
+  struct ec34_scan_clock clock;
   const struct device *dev;
   struct adc_sequence adc_seq;
   int16_t adc_raw;
@@ -161,15 +170,13 @@ static int kscan_ec_configure(const struct device *dev,
   return 0;
 }
 
+#include "../../../../common/scan20.h"
+
 static int kscan_ec_enable(const struct device *dev) {
   LOG_DBG("KSCAN EC enable");
 
   struct kscan_ec_data *data = dev->data;
-  const struct kscan_ec_config *config = dev->config;
-
-  k_timer_start(&data->work_timer, K_MSEC(config->poll_period_ms),
-                K_MSEC(config->poll_period_ms));
-
+  ec34_scan_enable(data, true);
   return 0;
 }
 
@@ -177,7 +184,7 @@ static int kscan_ec_disable(const struct device *dev) {
   LOG_DBG("KSCAN EC disable");
 
   struct kscan_ec_data *data = dev->data;
-  k_timer_stop(&data->work_timer);
+  ec34_scan_enable(data, false);
 
   return 0;
 }
@@ -197,6 +204,7 @@ static void kscan_ec_work_handler(struct k_work *work) {
 
   int16_t matrix_read[config->rows * config->cols];
 
+  const int64_t started = k_uptime_ticks();
   /* Power on */
   gpio_pin_set_dt(&config->power.spec, 1);
 
@@ -328,6 +336,7 @@ static void kscan_ec_work_handler(struct k_work *work) {
       }
     }
   }
+  ec34_scan_finish(data, started);
 }
 
 static int kscan_ec_init(const struct device *dev) {
@@ -391,28 +400,11 @@ static int kscan_ec_activity_event_handler(const struct device *dev,
   }
 
   struct kscan_ec_data *data = dev->data;
-  const struct kscan_ec_config *config = dev->config;
-
-  uint16_t poll_period;
-
-  switch (ev->state) {
-  case ZMK_ACTIVITY_ACTIVE:
-    poll_period = config->poll_period_ms;
-    break;
-  case ZMK_ACTIVITY_IDLE:
-    poll_period = config->idle_poll_period_ms;
-    break;
-  case ZMK_ACTIVITY_SLEEP:
-    poll_period = config->sleep_poll_period_ms;
-    break;
-  default:
-    LOG_WRN("Unsupported activity state: %d", ev->state);
+  if (ev->state != ZMK_ACTIVITY_ACTIVE && ev->state != ZMK_ACTIVITY_IDLE &&
+      ev->state != ZMK_ACTIVITY_SLEEP) {
     return -EINVAL;
   }
-
-  LOG_DBG("Setting poll period to %dms", poll_period);
-  k_timer_start(&data->work_timer, K_MSEC(poll_period), K_MSEC(poll_period));
-
+  ec34_scan_activity(data, ev->state);
   return 0;
 }
 

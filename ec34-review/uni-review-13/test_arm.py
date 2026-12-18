@@ -63,7 +63,15 @@ def mock(uc, addr, size, name):
     elif name == "z_impl_k_msgq_get":
         assert get("phase") == ONLINE
         session = get("uni_sessions")
-        if t.get("fail_ticks") or t.get("rf_fault"):
+        if "media_inputs" in t:
+            assert session == 1 and not get("wait_release")
+            if t["media_inputs"]:
+                cpu.mem_write(b, t["media_inputs"].pop(0))
+            else:
+                put("park_requested", 1)
+                put("command", 3)
+                rc = -1
+        elif t.get("fail_ticks") or t.get("rf_fault"):
             rc = -1
         elif session <= len(t.get("fail_reports", ())):
             # Five failed attempts for the same neutral in-session frame.
@@ -477,6 +485,16 @@ def memory_boundary(uc, addr, size, name):
                 response[2]=[1,2,6][i]
                 response[-1]=(-sum(response))&255
                 t["reply"]=bytes(response)
+        elif get("phase") == ONLINE and b == 10 and "media_inputs" in t:
+            # Inspect only the synthetic Consumer Control payload at the fake
+            # transport boundary. The common checksum assertion above applies.
+            assert message[1] == 0xc3 and message[6:9] == bytes(3)
+            assert struct.unpack_from("<HH", message, 2) == t["media_expected"][0]
+            if t["drop_release"] and t["media_expected"][0] == (0, 0):
+                t["drop_release"] = False
+                rc = 1  # lost ACK, next attempt must repeat the same release
+            else:
+                t["media_expected"].pop(0)
         elif get("phase") == ONLINE and b == 5:
             t["idle_ticks"].append(t["ms"])
             if t.get("jitter") and len(t["idle_ticks"]) == 2:
@@ -551,6 +569,45 @@ for missing, silence in ((None, 0), (0, 0), (1, 0), (2, 0), (None, 6000), (None,
 print("PASS real device-side library in ARM image: synthetic replies, checksums, wake, encrypted releases, balanced allocations")
 print("PASS missing reply in each of three pairing rounds: no premature save, single retry and successful recovery")
 print("PASS 14 ms idle gap across uptime wrap, 21 ms late failure, immediate retry, no re-pair")
+
+# Produce snapshots through the linked keymap, ZMK HID API and endpoint
+# wrapper. Use a fresh worker below to avoid recursively entering Unicorn
+# from a queue hook. All data stays in the emulated session.
+setup()
+put("phase", ONLINE)
+put("uni_sessions", 1)
+expected = []
+for pos, down, first, second in [
+        (29, True, 0xe2, 0), (29, False, 0, 0),  # mute
+        (30, True, 0xea, 0), (30, False, 0, 0),  # volume down
+        (31, True, 0xe9, 0), (31, False, 0, 0),  # volume up
+        (29, True, 0xe2, 0), (31, True, 0xe2, 0xe9),
+        (29, False, 0xe9, 0), (31, False, 0, 0)]:
+    binding = sym["zmk_keymap"] + 12 * (34 + pos)
+    usage = get(binding + 4)
+    assert usage >> 16 == 12
+    assert run("zmk_hid_press" if down else "zmk_hid_release", usage) == 0
+    assert run("__wrap_zmk_endpoint_send_report", usage >> 16) == 0
+    expected.append((first, second))
+    assert len(t["queue"]) == len(expected) and not t["usb_calls"]
+    assert t["queue"][-1] == struct.pack("<HH3xBI", first, second, 1, 1)
+
+setup(integrated=True, bound=True, heap=0x20020000, allocated=set(), reply=b"",
+      step=0, key_up=0, wake=0, idle_ticks=[], media_inputs=t["queue"],
+      media_expected=expected.copy(), drop_release=True)
+for i, name in enumerate(("send","read","available","size","address","channel","ms")):
+    addr = STUB + 0x100 + i * 4
+    cpu.hook_add(UC_HOOK_CODE, memory_boundary, name, addr, addr)
+for name in ("malloc","free","ec34_radio_init"):
+    addr = sym[name] & ~1
+    cpu.hook_add(UC_HOOK_CODE, memory_boundary, name, addr, addr)
+run("worker", 0, 0, 0)
+assert not t["media_inputs"] and not t["media_expected"] and not t["drop_release"]
+assert get("parked") and get("reports") == len(expected) and not get("uni_losses")
+assert not t["usb_calls"] and not t["allocated"] and not get("attempts")
+assert (t["wake"], t["key_up"]) == (1, 2)  # only connect and park use keyboard releases
+assert get("counter") == t["reserves"][0] + 2
+print("PASS Unifying linked Fn mute and volume, releases, compact chord, lost release ACK and USB isolation")
 
 # Inert ACK model only. Run the actual worker, client library and channel
 # callback. No real hardware, saved peer or scan is involved.

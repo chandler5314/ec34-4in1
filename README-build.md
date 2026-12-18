@@ -2,7 +2,7 @@
 
 ## 在 GitHub 上构建
 
-在仓库的 [Actions](https://github.com/chandler5314/ec34-4in1/actions/workflows/ec34.yml) 中选择 **Build EC34**，点击 **Run workflow**，选择需要编译的分支。绿色通过后，在该次运行的 Artifacts 下载 **EC34-4in1**。解压后只刷完整的 `EC34-4in1.uf2`。构建不会写入键盘。
+在仓库的 [Actions](https://github.com/chandler5314/ec34-4in1/actions/workflows/ec34.yml) 中选择 **Build EC34**，点击 **Run workflow**，选择分支 `test-p0-media-v20` 编译候选版，或选择 `main` 编译稳定版。绿色通过后，在该次运行的 Artifacts 下载 **EC34-4in1**。解压后只刷完整的 `EC34-4in1.uf2`。构建不会写入键盘。
 
 ## 在 Windows 上构建
 
@@ -14,7 +14,7 @@ python -B build.py --setup
 
 脚本使用 [setup_env.py](setup_env.py) 指定的上游提交、工具版本和校验值，在当前目录准备依赖，依次编译、测试和合并固件。完成后取 `dist/EC34-4in1.uf2` 或 `dist/EC34-4in1.zip`。
 
-以后在同一目录可直接执行 `python -B build.py`。若需比对发布版 UF2 的哈希，附加 `--require-match`。修改源码后文件哈希通常会变化。不要刷入单独的 BLE 或优联中间产物。
+以后在同一目录可直接执行 `python -B build.py`。若需比对当前分支的参考 UF2 的哈希，附加 `--require-match`。修改源码后文件哈希通常会变化。不要刷入单独的 BLE 或优联中间产物。
 
 ## 修改入口
 

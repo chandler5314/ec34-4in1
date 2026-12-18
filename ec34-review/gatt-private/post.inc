@@ -84,6 +84,11 @@ static int post_status(const struct shell *sh, size_t argc, char **argv) {
     ARG_UNUSED(argc);
     ARG_UNUSED(argv);
 #define PGET(a) ((unsigned int)atomic_get(&(a)))
+    extern atomic_t ec34_media_sent, ec34_media_errors, ec34_media_no_ccc, ec34_media_old;
+    extern atomic_t ec34_bolt_closes, ec34_bolt_reason;
+    shell_print(sh, "EC34M/1 sent=%u errors=%u no_ccc=%u legacy=%u closes=%u reason=%u",
+                PGET(ec34_media_sent), PGET(ec34_media_errors), PGET(ec34_media_no_ccc),
+                PGET(ec34_media_old), PGET(ec34_bolt_closes), PGET(ec34_bolt_reason));
     shell_print(sh, "EC34P/1 n=%u r=%u w=%u op=%u h=%u errors=%u end=%u err=%u eop=%u eh=%u",
                 PGET(post_methods), PGET(post_reads), PGET(post_writes), PGET(post_last_op),
                 PGET(post_last_h), PGET(post_errors), PGET(post_end), PGET(post_err),
