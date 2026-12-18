@@ -1,6 +1,6 @@
 {
   "file": "EC34-4in1.uf2",
-  "sha256": "f29c027090060ca316aacc3988af94ab2bd62f4a91836c6257e29fe3ed481cc9",
+  "sha256": "c2ab5cb30057824efae721d5822f3e1f51c460ccca69f24caa27a87ff441ac28",
   "bytes": 1044992,
   "blocks": 2041,
   "flash_start": "0x26000",
@@ -10,8 +10,8 @@
   "zmk_storage": "[0xec000,0xf4000)",
   "ble": {
     "offset": "0x28000",
-    "size": 225176,
-    "sha256": "a84ac1b5bdbf0998cd93a649b853ea5199f96a7f7dd602e0b3ab60699b7163bc",
+    "size": 228000,
+    "sha256": "201c4a30a8d1804cc9cd87e64776a5645d9982b99816442b41b1a43c0a9f4e72",
     "scanner_sha256": "5c674623afa774d8232f85327278c52b3b1f0430ba50e962654ea06eeddfe447",
     "scheduler_sha256": "a1382d5b8e3815048f2d6c1e2207f4f082a6e4c9a28b4f78f2ff466fc9f2dabf"
   },

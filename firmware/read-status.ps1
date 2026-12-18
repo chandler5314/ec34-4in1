@@ -87,6 +87,10 @@ function ConvertFrom-Ec34Status {
             if ($Mode -eq 'Post' -and $before -ge 0 -and
                 $lines[$before] -cmatch "^EC34M/1 sent=$cnt errors=$cnt no_ccc=$cnt legacy=$cnt closes=$cnt reason=$cnt$") {
                 $frame = @($lines[$before]) + $frame
+                if ($before -ge 1 -and
+                    $lines[$before - 1] -cmatch "^EC34T/1 stale=$cnt overflow=$cnt timeout=$cnt errors=$cnt zeros=$cnt exhausted=$cnt$") {
+                    $frame = @($lines[$before - 1]) + $frame
+                }
             }
             if ($Mode -eq 'Diagnostics' -and $before -ge 0 -and
                 $lines[$before] -cmatch "^EC34D/3 keepalives=$countPattern late=$countPattern max_gap_ms=$countPattern failed_gap_ms=$countPattern hf_latched=[01]$") {

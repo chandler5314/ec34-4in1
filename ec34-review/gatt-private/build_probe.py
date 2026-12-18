@@ -1,4 +1,4 @@
-"""Link the v19 BLE application after the base configuration step.
+"""Link the v21 BLE application after the base configuration step.
 Use build.py in the repository root to build and test both applications.
 """
 from pathlib import Path
@@ -16,9 +16,11 @@ def run():
     assert hashlib.sha256((BLE/'pilot.inc').read_bytes()).digest()==hashlib.sha256((SRC/'pilot.inc').read_bytes()).digest()
     ninja=BUILD_ENV/'pydeps/bin/ninja.exe'
     build=text(out/'build.ninja')
-    import led19
-    files=[(BLE/"config/tako_drivers/bt_status_led/bt_status_led.c",led19.transform_ble),(HOST/'att.c',instrument.att_host),(SRC/'ble.c',instrument.zmk_ble),(SRC/'hog.c',instrument.hog),
-           (BLE.parent/'common/modes.c',instrument.mode_worker)]
+    import led19, delivery21, reconnect21
+    files=[(BLE/"config/tako_drivers/bt_status_led/bt_status_led.c",led19.transform_ble),(HOST/'att.c',instrument.att_host),(SRC/'ble.c',lambda s:delivery21.ble(reconnect21.ble(instrument.zmk_ble(s)))),
+           (SRC/'hog.c',lambda s:delivery21.hog(instrument.hog(s))),
+           (SRC/'endpoints.c',delivery21.endpoints),
+           (BLE.parent/'common/modes.c',lambda s:reconnect21.mode_worker(instrument.mode_worker(s)))]
     for path, fn in files:
         target=gen/path.name
         target.write_text(fn(text(path)),encoding='utf8',newline='\n')
@@ -30,7 +32,7 @@ def run():
         j,=[j for j in range(i+1,i+12) if rows[j].startswith('  INCLUDES = ')]
         rows[j]=rows[j].replace('  INCLUDES = ','  INCLUDES = -I'+path.parent.as_posix()+' ',1)
         build=''.join(rows)
-    for name,fn in [('pilot',instrument.pilot),('pair',instrument.pair)]:
+    for name,fn in [('pilot',lambda s:reconnect21.pilot(instrument.pilot(s))),('pair',instrument.pair)]:
         (gen/(name+'.inc')).write_text(fn(text(SRC/(name+'.inc'))),encoding='utf8',newline='\n')
     (gen/'audit.inc').write_bytes((root/'audit.inc').read_bytes())
     (gen/'post.inc').write_bytes((root/'post.inc').read_bytes())

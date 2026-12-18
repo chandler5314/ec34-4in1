@@ -1,4 +1,4 @@
-"""V20 BLE identity, HID reports, mode indication and Unifying tests.
+"""V21 BLE identity, HID reports, mode indication and Unifying tests.
 The published fifth build still has a different service layout and test file.
 """
 from pathlib import Path
@@ -223,6 +223,8 @@ import slot4_hid15
 src=slot4_hid15.tests(src)
 import profile18
 src=profile18.tests(src)
+import reconnect21, arm21
+src=arm21.tests(reconnect21.tests(src))
 src=src[:src.index('for begin,end,ok in [(0,8000,0)')]
 src+="assert not {'ec34_repair_local_four','recovery_hold','usb_hold_start'}.intersection(symbols)\n"
 src=src.replace('"p18_size","bt_unpair","bt_conn_index"', '"p18_size","bt_conn_index"').replace("Fn+4 retries","Fn+2 retries")

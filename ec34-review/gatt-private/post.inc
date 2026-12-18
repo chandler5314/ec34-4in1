@@ -86,6 +86,10 @@ static int post_status(const struct shell *sh, size_t argc, char **argv) {
 #define PGET(a) ((unsigned int)atomic_get(&(a)))
     extern atomic_t ec34_media_sent, ec34_media_errors, ec34_media_no_ccc, ec34_media_old;
     extern atomic_t ec34_bolt_closes, ec34_bolt_reason;
+    extern atomic_t tx21_stale, tx21_overflow, tx21_timeout, tx21_errors, tx21_resets, tx21_exhausted;
+    shell_print(sh, "EC34T/1 stale=%u overflow=%u timeout=%u errors=%u zeros=%u exhausted=%u",
+                PGET(tx21_stale), PGET(tx21_overflow), PGET(tx21_timeout), PGET(tx21_errors),
+                PGET(tx21_resets), PGET(tx21_exhausted));
     shell_print(sh, "EC34M/1 sent=%u errors=%u no_ccc=%u legacy=%u closes=%u reason=%u",
                 PGET(ec34_media_sent), PGET(ec34_media_errors), PGET(ec34_media_no_ccc),
                 PGET(ec34_media_old), PGET(ec34_bolt_closes), PGET(ec34_bolt_reason));

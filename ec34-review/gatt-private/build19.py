@@ -1,11 +1,11 @@
-"""Build the EC34 v20 candidate image in a prepared Windows checkout."""
+"""Build the EC34 v21 candidate image in a prepared Windows checkout."""
 from pathlib import Path
 import argparse,hashlib,json,os,subprocess,sys
 d=Path(__file__).resolve().parent
 root=d.parents[1]
 four=root/"receiver-dev/four"
 env=Path(os.environ.get("EC34_BUILD_ENV",root/"ec34-review/build-env")).resolve()
-reference="f29c027090060ca316aacc3988af94ab2bd62f4a91836c6257e29fe3ed481cc9"
+reference="c2ab5cb30057824efae721d5822f3e1f51c460ccca69f24caa27a87ff441ac28"
 
 def run(script,*a):
     subprocess.run([sys.executable,"-B","-u",str(script),*map(str,a)],cwd=root,check=True)
@@ -28,6 +28,7 @@ def main():
         run(four/name,four)
     run(d/"test_led20.py")
     run(d/"test_scan20.py")
+    run(d/"test_tx21.py")
     run(d/"release_trial.py")
     out=d/"generated/EC34-4in1"
     data=(out/"EC34-4in1.uf2").read_bytes()
@@ -38,6 +39,6 @@ def main():
         assert meta[k]['sha256']==hashlib.sha256((four/name/'build/zephyr/zmk.bin').read_bytes()).hexdigest()
     print("Combined UF2",out/"EC34-4in1.uf2",sha)
     if sha!=reference:
-        print("WARNING: image differs from the V20 candidate reference")
+        print("WARNING: image differs from the V21 candidate reference")
         if a.require_match:raise SystemExit(1)
 if __name__=="__main__":main()
