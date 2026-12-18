@@ -87,7 +87,7 @@ static int post_status(const struct shell *sh, size_t argc, char **argv) {
     extern atomic_t ec34_media_sent, ec34_media_errors, ec34_media_no_ccc, ec34_media_old;
     extern atomic_t ec34_bolt_closes, ec34_bolt_reason;
     extern atomic_t tx21_stale, tx21_overflow, tx21_timeout, tx21_errors, tx21_resets, tx21_exhausted;
-    shell_print(sh, "EC34T/1 stale=%u overflow=%u timeout=%u errors=%u zeros=%u exhausted=%u rev=211",
+    shell_print(sh, "EC34T/1 stale=%u overflow=%u timeout=%u errors=%u zeros=%u exhausted=%u rev=212",
                 PGET(tx21_stale), PGET(tx21_overflow), PGET(tx21_timeout), PGET(tx21_errors),
                 PGET(tx21_resets), PGET(tx21_exhausted));
     shell_print(sh, "EC34M/1 sent=%u errors=%u no_ccc=%u legacy=%u closes=%u reason=%u",

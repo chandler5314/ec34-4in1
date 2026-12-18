@@ -578,9 +578,10 @@ put("phase", ONLINE)
 put("uni_sessions", 1)
 expected = []
 for pos, down, first, second in [
+        (24, True, 0xe9, 0), (24, False, 0, 0),  # Fn + Up
         (29, True, 0xe2, 0), (29, False, 0, 0),  # mute
         (30, True, 0xea, 0), (30, False, 0, 0),  # volume down
-        (31, True, 0xe9, 0), (31, False, 0, 0),  # volume up
+        (31, True, 0xe9, 0), (31, False, 0, 0),  # Fn + Right
         (29, True, 0xe2, 0), (31, True, 0xe2, 0xe9),
         (29, False, 0xe9, 0), (31, False, 0, 0)]:
     binding = sym["zmk_keymap"] + 12 * (34 + pos)
@@ -607,7 +608,7 @@ assert get("parked") and get("reports") == len(expected) and not get("uni_losses
 assert not t["usb_calls"] and not t["allocated"] and not get("attempts")
 assert (t["wake"], t["key_up"]) == (1, 2)  # only connect and park use keyboard releases
 assert get("counter") == t["reserves"][0] + 2
-print("PASS Unifying linked Fn mute and volume, releases, compact chord, lost release ACK and USB isolation")
+print("PASS Unifying linked Fn mute, volume down and volume up (Up/Right), releases, compact chord, lost release ACK and USB isolation")
 
 # Inert ACK model only. Run the actual worker, client library and channel
 # callback. No real hardware, saved peer or scan is involved.

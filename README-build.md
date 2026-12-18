@@ -21,4 +21,4 @@ python -B build.py --setup
 - 两套 [蓝牙程序键位](receiver-dev/four/ble/config/boards/shields/tako/tako.keymap) 和 [优联程序键位](receiver-dev/four/uni/config/boards/shields/tako/tako.keymap) 需同步修改。
 - [模式切换和分区](receiver-dev/four) 包含启动选择和存储代码。内部模式编号用于保留旧记录，不能直接当作 Fn 键号。
 - [蓝牙和手势](ec34-review/gatt-private) 包含 Bolt 身份、按键报告、蓝灯、三键引导和普通蓝牙单槽清理。[优联](ec34-review/uni-review-13) 包含无线重试逻辑。
-- [键位和合并检查](receiver-dev/four/package.py) 与 [切换测试](ec34-review/gatt-private/test_switch_v19.py) 应随键位同步更新。V21.1 在 `tx21.inc` 和 `tx21_bridge.inc` 实现 Bolt 队列，在 `reconnect21.py` 处理定向广播超时。故障测试见 `test_tx21.py`、`arm21.py` 和 `reconnect21.py`。主机模拟结果见构建控制台，详细集成测试输出位于 `dist/tests.log`。
+- [键位和合并检查](receiver-dev/four/package.py) 与 [切换测试](ec34-review/gatt-private/test_switch_v19.py) 应随键位同步更新。V21.2 在 `tx21.inc` 和 `tx21_bridge.inc` 实现 Bolt 队列，在 `reconnect21.py` 处理定向广播超时。故障测试见 `test_tx21.py`、`arm21.py` 和 `reconnect21.py`。主机模拟结果见构建控制台，详细集成测试输出位于 `dist/tests.log`。

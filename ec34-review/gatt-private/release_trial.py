@@ -1,4 +1,4 @@
-"""V21.1 BLE identity, HID reports, mode indication and Unifying tests.
+"""V21.2 BLE identity, HID reports, mode indication and Unifying tests.
 The published fifth build still has a different service layout and test file.
 """
 from pathlib import Path

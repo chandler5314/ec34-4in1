@@ -67,6 +67,7 @@ class Switch(Journal):
             fn[pos] = (b"ec34_mode", mode)
         fn[19] = (b"none", 0) if self.ble else (b"receiver", 1)
         fn[28] = fn[33] = (b"none", 0)
+        fn[24] = (b"key_press", 0xc00e9)  # Fn+Up, while plain Up stays 0x70052
         fn[29:32] = [(b"key_press", u) for u in (0xc00e2, 0xc00ea, 0xc00e9)]
         for pos, expected in enumerate(fn):
             actual = read_key(1, pos)

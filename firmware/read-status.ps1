@@ -88,7 +88,7 @@ function ConvertFrom-Ec34Status {
                 $lines[$before] -cmatch "^EC34M/1 sent=$cnt errors=$cnt no_ccc=$cnt legacy=$cnt closes=$cnt reason=$cnt$") {
                 $frame = @($lines[$before]) + $frame
                 if ($before -ge 1 -and
-                    $lines[$before - 1] -cmatch "^EC34T/1 stale=$cnt overflow=$cnt timeout=$cnt errors=$cnt zeros=$cnt exhausted=$cnt( rev=211)?$") {
+                    $lines[$before - 1] -cmatch "^EC34T/1 stale=$cnt overflow=$cnt timeout=$cnt errors=$cnt zeros=$cnt exhausted=$cnt( rev=21[12])?$") {
                     $frame = @($lines[$before - 1]) + $frame
                 }
             }

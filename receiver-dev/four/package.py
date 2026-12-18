@@ -52,7 +52,7 @@ def examine(kind):
     for index,command in {
         18:"ec_mode 0x8", 19:"none" if ble else "ecu 0x1",
         21:"ec_mode 0x1", 22:"ec_mode 0x2", 23:"ec_mode 0x3",
-        25:"ec_mode 0x6", 26:"ec_mode 0x4", 27:"ec_mode 0x0",
+        24:"kp 0xc00e9", 25:"ec_mode 0x6", 26:"ec_mode 0x4", 27:"ec_mode 0x0",
         28:"none", 29:"kp 0xc00e2", 30:"kp 0xc00ea", 31:"kp 0xc00e9",
         32:"ec_mode 0x13", 33:"none",
     }.items():

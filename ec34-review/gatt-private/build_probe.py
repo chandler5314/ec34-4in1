@@ -1,4 +1,4 @@
-"""Link the v21.1 BLE application after the base configuration step.
+"""Link the v21.2 BLE application after the base configuration step.
 Use build.py in the repository root to build and test both applications.
 """
 from pathlib import Path
