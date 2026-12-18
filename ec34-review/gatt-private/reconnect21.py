@@ -1,4 +1,4 @@
-"""Bolt reconnect watchdog for the V20 application and its linked ARM tests.
+"""Bounded Bolt reconnect sequence and linked ARM tests.
 
 Keep every asynchronous fallback on the same selector thread as Fn changes.
 No pairing window, persistent writes, or changes to ordinary BT advertising.
@@ -11,9 +11,20 @@ def _one(s, key, replacement):
 
 
 _WINDOW = r'''
-/* Fail over once to our existing bound/undirected response. The system work
- * queue only wakes the selector. It must not stop a newer advertisement or
- * call into the radio from a timer. No periodic wakeups while connected. */
+/* C548 can remain silent on a bound general advertisement after replug.
+ * Always return to directed advertising. After two short compatibility
+ * windows stay directed, with no further periodic wakeups. */
+enum r21_phase { R21_FIRST_D, R21_FIRST_G, R21_LONG_D, R21_LAST_G, R21_HOLD_D };
+static bool r21_direct(enum r21_phase phase) {
+    return phase==R21_FIRST_D || phase==R21_LONG_D || phase==R21_HOLD_D;
+}
+static uint32_t r21_ticks(enum r21_phase phase) {
+    return k_ms_to_ticks_ceil32(phase==R21_FIRST_D ? 5000 :
+                               phase==R21_LONG_D ? 24000 : 2000);
+}
+/* The physical selector sets prefer_general to 0 or 1. These one-use
+ * values mean the current watchdog owns the budget for this start. */
+enum { R21_NEXT_G=2, R21_NEXT_D=3 };
 extern void ec34_r21_signal(void);
 void ec34_r21_due(bool switching);
 static void r21_alarm(struct k_work *work);
@@ -24,6 +35,7 @@ static struct r21_attempt {
     uint8_t local;
     uint8_t remaining;
     bool stopped;
+    enum r21_phase phase;
     uint32_t deadline;
     uint32_t generation;
 } r21_window;
@@ -43,15 +55,15 @@ static void r21_alarm(struct k_work *work) {
     if (active) ec34_r21_signal();
 }
 
-static void r21_arm(uint8_t local, const bt_addr_le_t *peer, bool stopped) {
+static void r21_arm(uint8_t local, const bt_addr_le_t *peer, enum r21_phase phase, bool stopped) {
     /* The saved peer can disconnect before the initial discovery window
      * has expired. This path is reachable only for a validated bond. */
     atomic_clear(&pilot_limited);
-    const uint32_t delay=k_ms_to_ticks_ceil32(stopped ? 500 : 5000);
+    const uint32_t delay=stopped ? k_ms_to_ticks_ceil32(500) : r21_ticks(phase);
     uint32_t deadline=(uint32_t)k_uptime_ticks()+delay;
     k_spinlock_key_t key=k_spin_lock(&r21_lock);
     r21_window=(struct r21_attempt){.peer=*peer, .local=local, .stopped=stopped,
-                                    .remaining=stopped ? 2 : 3,
+                                    .phase=phase, .remaining=stopped ? 2 : 3,
                                     .generation=r21_window.generation+1, .deadline=deadline};
     k_spin_unlock(&r21_lock,key);
     if (k_work_reschedule(&r21_timer,K_TICKS(delay))<0) atomic_set(&adv_err,-EIO);
@@ -78,18 +90,21 @@ void ec34_r21_due(bool switching) {
     k_spinlock_key_t key=k_spin_lock(&r21_lock);
     struct r21_attempt plan=r21_window;
     k_spin_unlock(&r21_lock,key);
-    if (!plan.remaining) return;
+    if (!plan.remaining || plan.phase>=R21_HOLD_D) return;
     int32_t left=(int32_t)(plan.deadline-(uint32_t)k_uptime_ticks());
     if (left>0) {
         k_work_reschedule(&r21_timer,K_TICKS(left));
         return;
     }
     if (!r21_matches(&plan)) return;
+    const enum r21_phase next=plan.phase+1;
+    const bool directed=r21_direct(next);
     int rc=-EBUSY;
     if (!switching && !ec34_pairing_busy() && !atomic_get(&waiting)) {
         rc=0;
         if (!plan.stopped) {
-            if (!atomic_get(&direct_now) || advertising_status!=ZMK_ADV_CONN) return;
+            if (!!atomic_get(&direct_now)!=r21_direct(plan.phase) ||
+                advertising_status!=ZMK_ADV_CONN) return;
             rc=bt_le_adv_stop();
             if (!rc) {
                 if (!r21_matches(&plan)) return;
@@ -100,22 +115,37 @@ void ec34_r21_due(bool switching) {
         }
         if (!rc) {
             if (advertising_status!=ZMK_ADV_NONE || !r21_matches(&plan)) return;
-            atomic_set(&prefer_general,1);
+            atomic_set(&prefer_general,directed ? R21_NEXT_D : R21_NEXT_G);
             rc=update_advertising();
             atomic_clear(&prefer_general);
+            if (!rc) {
+                if (!r21_matches(&plan) || advertising_status!=ZMK_ADV_CONN) return;
+                plan.stopped=false;
+                /* A failed direct controller start can leave the existing
+                 * safe general path active. Retry the same step, stopping
+                 * that advertiser first. Do not grant a fresh window. */
+                if (directed && !atomic_get(&direct_now))
+                    rc=atomic_get(&direct_err) ? atomic_get(&direct_err) : -EIO;
+            }
         }
         atomic_set(&adv_err,rc);
     }
-    /* Retry a failed stop, or just the start after a successful stop.
-     * Bound controller retries. Never restart a fresh 5 s directed cycle. */
-    const uint32_t retry=k_ms_to_ticks_ceil32(500);
-    plan.deadline=(uint32_t)k_uptime_ticks()+retry;
-    plan.remaining=rc ? plan.remaining-1 : 0;
+    /* Never stop again if a controller start failed with no active ad.
+     * Each transition gets at most three attempts. */
+    uint32_t delay=k_ms_to_ticks_ceil32(500);
+    if (rc) {
+        plan.remaining--;
+    } else {
+        plan.phase=next;
+        plan.remaining=next==R21_HOLD_D ? 0 : 3;
+        delay=r21_ticks(next);
+    }
+    plan.deadline=(uint32_t)k_uptime_ticks()+delay;
     key=k_spin_lock(&r21_lock);
     bool current=r21_window.generation==plan.generation;
     if (current) r21_window=plan;
     k_spin_unlock(&r21_lock,key);
-    if (current && plan.remaining && k_work_reschedule(&r21_timer,K_TICKS(retry))<0)
+    if (current && plan.remaining && k_work_reschedule(&r21_timer,K_TICKS(delay))<0)
         atomic_set(&adv_err,-EIO);
 }
 '''
@@ -124,18 +154,21 @@ void ec34_r21_due(bool switching) {
 def pilot(s):
     key = "static int pilot_advertise(void) {"
     s = _one(s, key, _WINDOW + "\n" + key)
-    key = "    if (!atomic_set(&prefer_general,0) && !zmk_ble_profile_is_open(PILOT_SLOT) &&"
-    s = _one(s, key, "    bool attempted_direct=false;\n" + key)
-    key = "        atomic_inc(&direct_count);"
-    s = _one(s, key, "        attempted_direct=true;\n" + key)
+    key = """    if (!atomic_set(&prefer_general,0) && !zmk_ble_profile_is_open(PILOT_SLOT) &&
+        pilot_available() && directed_peer(peer)) {"""
+    s = _one(s, key, """    int request=atomic_set(&prefer_general,0);
+    bool automatic=request==R21_NEXT_D || request==R21_NEXT_G;
+    bool known=!zmk_ble_profile_is_open(PILOT_SLOT) && pilot_available() && directed_peer(peer);
+    if (automatic && !known) return -ENOENT;
+    if (known && (!request || request==R21_NEXT_D)) {""")
     key = "            atomic_set(&direct_now,1);"
-    s = _one(s, key, key + "\n            r21_arm(local,peer,false);")
+    s = _one(s, key, key + "\n            if (!automatic) r21_arm(local,peer,R21_FIRST_D,false);")
     key = "    int rc = bt_le_adv_start(&param, ad, ad_n, sd_n ? sd : NULL, sd_n);"
     s = _one(s, key, key + """
-    /* On a disconnect the controller can briefly lack a free connection
-     * object. Retry if both immediate starts failed. A retry only attempts
-     * the bound undirected path and cannot arm a new retry window here. */
-    if (rc && attempted_direct) r21_arm(local,peer,true);""")
+    /* Manual general and controller fallback both get a 2 s window.
+     * If both starts failed, use two bounded retries after recycling. */
+    if (known && !automatic)
+        r21_arm(local,peer,rc ? R21_FIRST_D : R21_FIRST_G,rc!=0);""")
     return s + "\n" + _EXPIRE
 
 
@@ -229,8 +262,22 @@ assert r21_counts()==(a,b,d) and data["r21_sleep"]==1
 r21_tick(1)
 assert r21_counts()==(a+1,b+1,d) and not read("direct_now")
 assert not read("pilot_limited") and not read("adv_err")
+assert data["r21_sleep"]==2*32768
+r21_tick(2*32768-1)
+assert r21_counts()==(a+1,b+1,d) and data["r21_sleep"]==1
+r21_tick(1)
+assert r21_counts()==(a+2,b+2,d+1) and read("direct_now") and data["r21_sleep"]==24*32768
+# At 8 seconds with no receiver present we must be directed again.
+r21_tick(32768)
+assert r21_counts()==(a+2,b+2,d+1) and data["r21_sleep"]==23*32768
+r21_tick(23*32768)
+assert r21_counts()==(a+3,b+3,d+1) and not read("direct_now") and data["r21_sleep"]==2*32768
+r21_tick(2*32768)
+assert r21_counts()==(a+4,b+4,d+2) and read("direct_now")
+data["ticks21"]=(data["ticks21"]+57*32768)&0xffffffff
 call("r21_alarm",0)
-assert not read("r21_pending")
+assert not read("r21_pending") and read("direct_now") and r21_counts()==(a+4,b+4,d+2)
+assert not read("pilot_limited") and not read("adv_err")
 
 # A stale wake cannot act on a new visit or on a manual retry.
 r21_new()
@@ -243,6 +290,10 @@ assert call("apply_ble",4)==0 and not read("direct_now")
 before=r21_counts()
 r21_run()
 assert r21_counts()==before
+assert data["r21_sleep"]==2*32768
+a,b,d=before
+r21_tick(2*32768)
+assert r21_counts()==(a+1,b+1,d+1) and read("direct_now") and data["r21_sleep"]==24*32768
 r21_new()
 r21_post()
 assert call("apply_ble",2)==0
@@ -265,6 +316,34 @@ for scenario in ("connected","lost","different","id","switch","busy","limited"):
     cpu.mem_write(symbols["profiles"]+66,newtag+peer)
     for flag in ("switching","confirming","pilot_limited"):r21_set(flag,0)
 
+# The controller can establish a link during general advertising. A stale
+# timer must never stop it. The route and peer checks also apply in reverse.
+for scenario in ("connected","changed","busy","switching","limited"):
+    r21_new()
+    r21_tick(5*32768)
+    before=r21_counts()
+    if scenario=="connected":data["connected"]=1
+    if scenario=="changed":cpu.mem_write(symbols["profiles"]+66,oldtag+peer)
+    if scenario=="busy":r21_set("confirming",1)
+    if scenario=="switching":r21_set("switching",1)
+    if scenario=="limited":r21_set("pilot_limited",1)
+    r21_tick(2*32768)
+    assert before==r21_counts() and not read("direct_now"),scenario
+    data["connected"]=0
+    cpu.mem_write(symbols["profiles"]+66,newtag+peer)
+    for flag in ("switching","confirming","pilot_limited"):r21_set(flag,0)
+
+# A direct-start error can leave a bound fallback on air. Retry it after
+# one half-second and consume the same transition's budget on each failure.
+a,b,d=r21_new()
+r21_tick(5*32768)
+data["dir_error"]=-12
+r21_tick(2*32768)
+assert r21_counts()==(a+2,b+3,d+1) and not read("direct_now") and data["r21_sleep"]==16384
+r21_tick(16384)
+assert r21_counts()==(a+3,b+4,d+2) and read("direct_now") and data["r21_sleep"]==24*32768
+assert not read("adv_err") and not read("pilot_limited")
+
 # A successful stop must not be repeated after a transient start failure.
 a,b,d=r21_new()
 data["stop_error"]=-5
@@ -275,6 +354,8 @@ r21_tick(16384)
 assert r21_counts()==(a+2,b+1,d) and not read("direct_now") and read("adv_err")==0xfffffff4
 r21_tick(16384)
 assert r21_counts()==(a+2,b+2,d) and not read("adv_err") and not read("pilot_limited")
+r21_tick(2*32768)
+assert r21_counts()==(a+3,b+3,d+1) and read("direct_now")
 # A disconnect callback may run before the controller recycles a connection.
 # Neither start succeeds, then the existing slot recovers without another stop.
 cpu.mem_write(symbols["advertising_status"],b"\0")
@@ -283,6 +364,8 @@ assert call("update_advertising")==0xfffffff4 and data["r21_sleep"]==16384
 a,b,d=r21_counts()
 r21_tick(16384)
 assert r21_counts()==(a,b+1,d) and not read("adv_err") and not read("direct_now")
+r21_tick(2*32768)
+assert r21_counts()==(a+1,b+2,d+1) and read("direct_now")
 a,b,d=r21_new()
 data["stop_error"]=-5
 for n in (5*32768,16384,16384):r21_tick(n)
@@ -295,7 +378,7 @@ assert call("apply_ble",2)==0
 cpu.mem_write(symbols["profiles"]+66,oldtag+peer)
 r21_set("ready",0)
 data["ticks21"]=0
-print("PASS linked Bolt reconnect: 5s timed fallback, tick wrap, stale alarms, manual fallback, guards and bounded controller retries")
+print("PASS linked Bolt reconnect: 5s D/2s G/24s D/2s G/hold D, 8s and 90s offline, Fn+2 return, wrap, stale alarms, guards and bounded retries")
 ''')
 
 
