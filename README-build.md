@@ -1,8 +1,26 @@
 # 构建 EC34 四模固件
 
-## 在 GitHub 上构建
+V22.1 使用 Python 3.13.9 x64。初次执行 `python -B build.py --setup --require-match`，已有完整工具链时执行 `python -B build.py --require-match`。构建结束后整合包在 `dist/`，EC34 只需刷一次完整 UF2。键位沿用 V21.2。
 
-在仓库的 [Actions](https://github.com/chandler5314/ec34-4in1/actions/workflows/ec34.yml) 中选择 **Build EC34**，点击 **Run workflow**，选择 `main` 编译 V21.2，或选择 `backup-v19` 复现原始 V19。绿色通过后，在该次运行的 Artifacts 下载 **EC34-4in1**。解压后只刷完整的 `EC34-4in1.uf2`。构建不会写入键盘。V21.2 的 ZIP 内含按键速查、离线键位图和 A4 背贴 PDF。
+## V22.1 排查入口
+
+- `ec34-review/gatt-private/arm22.py` 中的 `host221()` 在 ARM 模拟器中执行链接后的 Zephyr `deferred_work`。模拟连接和底层提交，核对 C548 的 `6 / 60 / 400`、相邻值、普通蓝牙三个槽、应用主动请求及调参计数。Zephyr 结构偏移或标志位变动会触发 `health22.py` 注入的编译期检查。
+
+- `ec34-review/gatt-private/health22.py` 只在编译副本中接入监测、物理事件计时和 Zephyr 参数处理，原始依赖与优联不变。`health22.inc` 负责恢复和诊断命令，`event22.inc` 保留物理事件进入队列的时间。
+- `tx21.inc` 和 `tx21_bridge.inc` 负责两类通知与慢速补发。`reconnect21.py` 包含初始广播窗口与 V22 的失败退避。重新编译会执行 `test_tx21.py`、`arm21.py`、`arm22.py` 等回归测试。可单独运行 `./receiver-dev/four/pnp-tests/test-read-status.ps1` 检验串口输出解析，不需要连接设备。
+- 运行 `./firmware/read-status.ps1 -Mode Health -Port COM5` 只读查看连接状态。端口号以 `-List` 的结果为准。[指标和验证范围](RESULTS.md)。
+
+## 在 GitHub 上构建当前版或回退版
+
+在仓库的 [Actions](https://github.com/chandler5314/ec34-4in1/actions/workflows/ec34.yml) 中选择 **Build EC34**，点击 **Run workflow**，按版本选择分支。
+
+| 版本 | 分支 |
+| --- | --- |
+| V22.1 | `main` |
+| V21.2 | `backup-v21.2` |
+| V19 | `backup-v19` |
+
+绿色通过后，在该次运行的 Artifacts 下载 **EC34-4in1**。解压后只刷完整的 `EC34-4in1.uf2`。构建不会写入键盘。V22.1 与 V21.2 的 ZIP 均含按键速查、离线键位图和同一份 A4 背贴 PDF。
 
 ## 在 Windows 上构建
 

@@ -40,8 +40,12 @@ static void k_spin_unlock(struct k_spinlock *lock, int key) {
 #define K_NO_WAIT 0
 static int64_t k_uptime_ticks(void) { return (int64_t)now; }
 #define k_ms_to_ticks_ceil32(t) ((uint32_t)(t))
+#define k_ticks_to_ms_floor32(t) ((uint32_t)(t))
+#define k_ticks_to_ms_ceil32(t) ((uint32_t)(t))
 typedef int atomic_t;
 #define atomic_inc(v) (*(v))++
+#define atomic_get(v) (*(v))
+#define atomic_set(v,x) (*(v)=(x))
 
 struct k_work { void (*cb)(struct k_work *); };
 struct k_work_delayable { struct k_work work; };
@@ -69,6 +73,7 @@ struct event {
 };
 static struct event accepted[128];
 static int sent, tries, failures, interrupt, error = -ENOMEM;
+static uint32_t preempt;
 static bool released(int index) {
     assert(index >= 0 && index < sent);
     return !memcmp(accepted[index].body, (uint8_t[7]){0}, 7);
@@ -84,6 +89,12 @@ static int tx21_send(unsigned kind, const uint8_t *body, uint32_t token) {
         assert(!tx21_commit(kind, token));
         return -ECANCELED;
     }
+    if (preempt) {
+        now += preempt;
+        preempt = 0;
+        assert(!tx21_commit(kind, token));
+        return -ECANCELED;
+    }
     if (!failures || error == -ENOMEM) assert(tx21_commit(kind, token));
     if (failures > 0) {
         --failures;
@@ -95,6 +106,7 @@ static int tx21_send(unsigned kind, const uint8_t *body, uint32_t token) {
     e->token = token;
     return 0;
 }
+static uint32_t ec34_event22_tick(void) { return (uint32_t)k_uptime_ticks(); }
 #include "tx21.inc"
 
 static void complete(int index) {
@@ -137,6 +149,11 @@ static void expect(int index, unsigned kind, uint8_t value) {
 }
 static void only_zeros(int first) {
     for (int i=first; i<sent; ++i) assert(released(i));
+}
+static void reach_backoff(void) {
+    for (int i = 0; i < 20 && !tx21_exhausted; ++i) step();
+    assert(tx21_exhausted == 1 && scheduled && due == now + TX22_SLOW_MS);
+    assert(!tx22_fault());
 }
 static void normal(unsigned k, uint8_t key) {
     int base = sent;
@@ -205,7 +222,7 @@ static void exercise(int test, unsigned k) {
         complete(0);
         failures = 100;
         push(k, 0);
-        settle();
+        reach_backoff();
         assert(sent == 1 && tries == 1 + TX21_RETRIES && tx21_exhausted == 1);
         failures = 0;
         tx21_ready();
@@ -325,8 +342,8 @@ static void exercise(int test, unsigned k) {
         push(k, key);
         step();
         push(k, 0);
-        for (int i = 0; i < 128 && scheduled; ++i) step();
-        assert(!scheduled && tx21_exhausted == 1 && tx21_timeout == TX21_RETRIES);
+        reach_backoff();
+        assert(tx21_timeout == TX21_RETRIES);
         assert(sent == TX21_RETRIES);
         only_zeros(1);
         tx21_ready();
@@ -373,6 +390,223 @@ static void exercise(int test, unsigned k) {
         expect(0, k, key);
         expect(1, k, 0);
         break;
+    case 21: { /* No new input or edge is required after transient congestion. */
+        push(k, key);
+        step();
+        complete(0);
+        uint64_t begin = now;
+        failures = TX21_RETRIES;
+        push(k, 0);
+        reach_backoff();
+        assert(!failures && sent == 1 && tx22_errno == -ENOMEM);
+        settle();
+        assert(now >= begin + 450 && sent == 2 && tx22_slow == 1 && !tx22_fault());
+        expect(1, k, 0);
+        break;
+    }
+    case 22:  /* Completion dequeued first when a stalled worker resumes. */
+        push(k, key);
+        step();
+        now += 2000;
+        push(k, key + 1);
+        push(k, 0);
+        complete(0);
+        settle();
+        assert(sent == 2 && tx22_late == 1 && tx21_timeout == 1);
+        assert(tx22_peak_ms == 2000 && tx22_done_count == 2 && tx22_errno == -ETIMEDOUT);
+        assert(!tx22_fault());
+        expect(1, k, 0);
+        break;
+    case 23:  /* L4 restored before subscription. No need to wait for next edge. */
+        push(k, key);
+        step();
+        complete(0);
+        tx21_reset(true);
+        error = -EACCES;
+        failures = TX21_RETRIES;
+        tx21_ready();
+        reach_backoff();
+        assert(!failures && tx22_errno == -EACCES);
+        settle();
+        assert(sent == 2 && tx22_slow == 1 && !tx22_fault());
+        expect(1, k, 0);
+        break;
+    case 24: { /* Persistent errors, 32-bit wrap, typing during backoff. */
+        push(k, key);
+        step();
+        complete(0);
+        failures = 100;
+        push(k, 0);
+        uint64_t start = now;
+        reach_backoff();
+        for (int i = 0; i < 5; ++i) {
+            uint64_t until = due;
+            for (int j = 0; j < 8; ++j) {
+                push(k, key + j);
+                push(k, 0);
+            }
+            assert(due == until && sent == 1);
+            step();
+            assert(tx22_fault() == (now - start >= TX22_FAULT_MS ? 1U<<k : 0U));
+            assert(due - now == (TX22_SLOW_MS << (i < 3 ? i+1 : 3)));
+        }
+        assert(tx21_exhausted == 1 && tx22_slow == 5 && tx22_fault());
+        failures = 0;
+        settle();
+        assert(sent == 2 && !tx22_fault());
+        expect(1, k, 0);
+        break;
+    }
+    case 25: { /* Drop while unhealthy. A stale wake must not probe a dead link. */
+        push(k, key);
+        step();
+        complete(0);
+        failures = 100;
+        push(k, 0);
+        reach_backoff();
+        for (int i=0; i<3; ++i) step();
+        assert(tx22_fault());
+        int before = tries;
+        tx21_reset(true);
+        settle();
+        assert(!scheduled && tries == before && !tx22_fault());
+        failures = 0;
+        tx21_ready();
+        settle();
+        assert(sent == 2);
+        expect(1, k, 0);
+        break;
+    }
+    case 26:  /* Leaving Bolt must silence its slow probes on a retained link. */
+        push(k, key);
+        step();
+        complete(0);
+        failures = 100;
+        push(k, 0);
+        reach_backoff();
+        tx21_reset(false);
+        settle();
+        assert(!scheduled && !tx22_fault() && tries == 1 + 2*TX21_RETRIES);
+        failures = 0;
+        tx21_ready();
+        settle();
+        assert(sent == 2);
+        expect(1, k, 0);
+        break;
+    case 27:  /* The watchdog wins. The retired callback cannot count twice. */
+        push(k, key);
+        step();
+        now += TX21_TIMEOUT_MS;
+        step();
+        complete(0);
+        assert(tx21_timeout == 1 && tx22_late == 0 && tx22_done_count == 0);
+        now += 15;
+        complete(1);
+        settle();
+        assert(tx22_done_count == 1 && tx22_peak_ms == 15 && sent == 2);
+        expect(1, k, 0);
+        break;
+    case 28: { /* Healthy lane stays responsive despite slow release probes. */
+        push(k, key);
+        step();
+        complete(0);
+        failures = TX21_RETRIES;
+        push(k, 0);
+        reach_backoff();
+        uint64_t backoff = due;
+        push(1-k, key + 1);
+        step();
+        expect(1, 1-k, key + 1);
+        now += 30;
+        complete(1);
+        push(1-k, 0);
+        step();
+        expect(2, 1-k, 0);
+        now += 15;
+        complete(2);
+        settle();
+        assert(sent == 4 && tx22_slow == 1 && now >= backoff);
+        expect(3, k, 0);
+        break;
+    }
+    case 29: { /* Synthetic competing traffic. No assumption about C548 slots. */
+        const unsigned latency[] = {7, 15, 30, 45, 60, 75};
+        for (int j = 0; j < 30; ++j) {
+            push(k, key + (j % 3));
+            step();
+            push(k, 0);
+            now += latency[j % ARRAY_SIZE(latency)];
+            complete(j*2);
+            step();
+            now += latency[(j+1) % ARRAY_SIZE(latency)];
+            complete(j*2+1);
+            expect(j*2, k, key + (j % 3));
+            expect(j*2+1, k, 0);
+        }
+        assert(sent == 60 && tx22_peak_ms == 75 && tx22_done_count == 60);
+        assert(!tx21_stale && !tx21_timeout && !tx22_fault());
+        break;
+    }
+    case 30:  /* No CCC: a dormant lane must not restart an otherwise good link. */
+        push(k, key);
+        step();
+        complete(0);
+        error = -EACCES;
+        failures = 100;
+        push(k, 0);
+        settle();
+        assert(!scheduled && tx22_slow == TX22_MAX_SHIFT && !tx22_fault());
+        failures = 0;
+        tx21_ready();
+        settle();
+        assert(sent == 2);
+        expect(1, k, 0);
+        break;
+    case 31:  /* A late all-up already releases the host. No stale tail replay. */
+        push(k, key);
+        step();
+        complete(0);
+        push(k, 0);
+        step();
+        push(k, key + 1);
+        now += TX21_TIMEOUT_MS;
+        complete(1);
+        settle();
+        assert(sent == 2 && tx22_late == 1 && tx21_timeout == 1 && !tx22_fault());
+        break;
+    case 32:  /* The commit check uses the initial enqueue timestamp. */
+        push(k, key);
+        now += TX21_FRESH_MS - 1;
+        preempt = 1;
+        settle();
+        assert(!sent && !preempt && tx21_stale == 1);
+        break;
+    case 33:  /* Preemption during a chord transition requires immediate all-up. */
+        push(k, key);
+        step();
+        complete(0);
+        push(k, key + 1);
+        preempt = 500;
+        settle();
+        assert(sent == 2 && !preempt && tx21_stale == 1);
+        expect(1, k, 0);
+        break;
+    case 34:  /* Only multiple confirmed failures across 2 s count. */
+        push(k, key);
+        step();
+        now += 5000;
+        step();
+        assert(!tx22_fault());
+        for (int i=0; i<16 && !tx22_fault(); ++i) step();
+        assert(tx22_fault() && tx21_timeout >= TX21_RETRIES && tx22_slow > 0);
+        only_zeros(1);
+        tx21_reset(true);
+        settle();
+        assert(!scheduled && !tx22_fault());
+        tx21_ready();
+        settle();
+        only_zeros(1);
+        break;
     default:
         assert(!"unknown test");
     }
@@ -396,7 +630,7 @@ with tempfile.TemporaryDirectory() as t:
     subprocess.run([str(cc), "cc", "-std=c11", "-Wall", "-Werror", "-I", str(here),
                     str(path), "-o", str(out)], env=env, check=True, timeout=180)
     for kind in (0, 1):
-        for test in range(21):
+        for test in range(35):
             subprocess.run([str(out), str(test), str(kind)], check=True, timeout=10)
-print("PASS Bolt transport: keyboard and media, queue stalls, wrap, overflow, "
-      "bounded release retries, disconnect, stale callbacks, route and watchdog")
+print("PASS Bolt transport: 35 cases each keyboard/media, queue stalls, wrap, overflow, "
+      "slow release recovery, synthetic traffic, late callbacks, CCC, route and watchdog")

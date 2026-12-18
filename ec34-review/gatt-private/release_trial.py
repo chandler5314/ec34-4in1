@@ -1,6 +1,4 @@
-"""V21.2 BLE identity, HID reports, mode indication and Unifying tests.
-The published fifth build still has a different service layout and test file.
-"""
+"""V22 BLE identity, HID reports, mode indication and Unifying tests."""
 from pathlib import Path
 import sys
 here=Path(__file__).resolve().parent
@@ -229,6 +227,8 @@ src=src[:src.index('for begin,end,ok in [(0,8000,0)')]
 src+="assert not {'ec34_repair_local_four','recovery_hold','usb_hold_start'}.intersection(symbols)\n"
 src=src.replace('"p18_size","bt_unpair","bt_conn_index"', '"p18_size","bt_conn_index"').replace("Fn+4 retries","Fn+2 retries")
 
+import arm22
+src=arm22.tests(src)
 adapted=here/'generated/test_trial_arm.py'
 adapted.write_text(src,'utf8')
 uni_src=text(here.parent/"uni-review-13"/"test_arm.py")

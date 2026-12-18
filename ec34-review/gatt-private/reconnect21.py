@@ -1,4 +1,4 @@
-"""Bounded Bolt reconnect sequence and linked ARM tests.
+"""Bolt reconnect sequence, V22 stalled-advertiser recovery and linked ARM tests.
 
 Keep every asynchronous fallback on the same selector thread as Fn changes.
 No pairing window, persistent writes, or changes to ordinary BT advertising.
@@ -13,7 +13,7 @@ def _one(s, key, replacement):
 _WINDOW = r'''
 /* C548 can remain silent on a bound general advertisement after replug.
  * Always return to directed advertising. After two short compatibility
- * windows stay directed, with no further periodic wakeups. */
+ * windows stay directed, with no further advertising transitions. */
 enum r21_phase { R21_FIRST_D, R21_FIRST_G, R21_LONG_D, R21_LAST_G, R21_HOLD_D };
 static bool r21_direct(enum r21_phase phase) {
     return phase==R21_FIRST_D || phase==R21_LONG_D || phase==R21_HOLD_D;
@@ -26,7 +26,10 @@ static uint32_t r21_ticks(enum r21_phase phase) {
  * values mean the current watchdog owns the budget for this start. */
 enum { R21_NEXT_G=2, R21_NEXT_D=3 };
 extern void ec34_r21_signal(void);
+extern bool ec34_watch22_allowed(void);
 void ec34_r21_due(bool switching);
+void ec34_adv22_poll(void);
+static atomic_t adv22_attempts, adv22_err, adv22_event;
 static void r21_alarm(struct k_work *work);
 static K_WORK_DELAYABLE_DEFINE(r21_timer, r21_alarm);
 static struct k_spinlock r21_lock;
@@ -44,6 +47,7 @@ static void r21_invalidate(void) {
     k_spinlock_key_t key=k_spin_lock(&r21_lock);
     r21_window.generation++;
     r21_window.remaining=0;
+    atomic_clear(&adv22_event);
     k_spin_unlock(&r21_lock,key);
 }
 
@@ -71,6 +75,52 @@ static void r21_arm(uint8_t local, const bt_addr_le_t *peer, enum r21_phase phas
 '''
 
 _EXPIRE = r'''
+/* Once a saved Bolt peer owns this profile, the selector is the only
+ * thread that restarts its advertiser. A disconnect work item can run
+ * before the old connection object is recycled or while the selector
+ * is starting an ad. Hand off a hint, never a start/stop command. */
+static void adv22_async_update(void) {
+    if (active_profile!=PILOT_SLOT || zmk_ble_profile_is_open(PILOT_SLOT) ||
+        atomic_get(&pilot_limited)) {
+        update_advertising();
+        return;
+    }
+    if (advertising_status==ZMK_ADV_NONE && !zmk_ble_active_profile_is_connected()) {
+        atomic_set(&adv22_event,1);
+        ec34_r21_signal();
+    }
+}
+
+static bool adv22_permitted(void) {
+    return active_profile==PILOT_SLOT && ec34_watch22_allowed() &&
+           !atomic_get(&pilot_limited) && !ec34_pairing_busy() && !atomic_get(&waiting) &&
+           !zmk_ble_profile_is_open(PILOT_SLOT) && pilot_available() &&
+           directed_peer(&profiles[PILOT_SLOT].peer) && !zmk_ble_active_profile_is_connected();
+}
+
+/* Only a saved peer with a scheduled recovery gets to stay selected
+ * when a transient controller error occurs at boot or on Fn+2. */
+static bool adv22_deferred_start(int rc) {
+    if (rc!=-ENOMEM && rc!=-EBUSY && rc!=-EAGAIN && rc!=-ENOBUFS && rc!=-EIO) return false;
+    k_spinlock_key_t key=k_spin_lock(&r21_lock);
+    struct r21_attempt plan=r21_window;
+    k_spin_unlock(&r21_lock,key);
+    if (!plan.stopped || !plan.remaining || advertising_status!=ZMK_ADV_NONE ||
+        atomic_get(&pilot_limited) || zmk_ble_profile_is_open(PILOT_SLOT) ||
+        !pilot_available() || ec34_local_id(PILOT_SLOT)!=plan.local ||
+        bt_addr_le_cmp(&profiles[PILOT_SLOT].peer,&plan.peer) || !directed_peer(&plan.peer))
+        return false;
+    atomic_set(&adv22_err,rc);
+    return true;
+}
+
+/* This backoff is selector-owned, with no timer of its own. Generation
+ * changes on a new visit, a new normal advertising cycle or a connection. */
+static struct {
+    uint32_t generation, deadline;
+    uint8_t step;
+} adv22_retry;
+
 static bool r21_matches(const struct r21_attempt *plan) {
     if (active_profile!=PILOT_SLOT || ec34_output_override()!=2 ||
         atomic_get(&pilot_limited) || zmk_ble_profile_is_open(PILOT_SLOT) ||
@@ -90,6 +140,13 @@ void ec34_r21_due(bool switching) {
     k_spinlock_key_t key=k_spin_lock(&r21_lock);
     struct r21_attempt plan=r21_window;
     k_spin_unlock(&r21_lock,key);
+    if (atomic_clear(&adv22_event) && !switching && !plan.remaining &&
+        (!adv22_retry.step || adv22_retry.generation!=plan.generation) &&
+        advertising_status==ZMK_ADV_NONE && adv22_permitted()) {
+        int rc=update_advertising();
+        atomic_set(&adv_err,rc);
+        return;
+    }
     if (!plan.remaining || plan.phase>=R21_HOLD_D) return;
     int32_t left=(int32_t)(plan.deadline-(uint32_t)k_uptime_ticks());
     if (left>0) {
@@ -148,6 +205,66 @@ void ec34_r21_due(bool switching) {
     if (current && plan.remaining && k_work_reschedule(&r21_timer,K_TICKS(delay))<0)
         atomic_set(&adv_err,-EIO);
 }
+
+/* Periodic selector safety net. Let the normal sequence run first,
+ * including a missed/coalesced timer wake. Never recycle a healthy
+ * directed advertiser, even if the receiver has been away for hours. */
+void ec34_adv22_poll(void) {
+    if (!ec34_watch22_allowed()) return;
+    k_spinlock_key_t key=k_spin_lock(&r21_lock);
+    struct r21_attempt plan=r21_window;
+    k_spin_unlock(&r21_lock,key);
+    uint32_t now=(uint32_t)k_uptime_ticks();
+    if (plan.remaining) {
+        if ((int32_t)(now-plan.deadline)<0) return;
+        if ((plan.stopped && advertising_status==ZMK_ADV_NONE) ||
+            (!plan.stopped && advertising_status==ZMK_ADV_CONN &&
+             !!atomic_get(&direct_now)==r21_direct(plan.phase))) {
+            ec34_r21_due(false);
+            return;
+        }
+    }
+    if (advertising_status!=ZMK_ADV_NONE &&
+        (advertising_status!=ZMK_ADV_CONN || atomic_get(&direct_now))) return;
+    if (!adv22_permitted()) return;
+    if (!adv22_retry.step || adv22_retry.generation!=plan.generation) {
+        adv22_retry.generation=plan.generation;
+        adv22_retry.step=1;
+        adv22_retry.deadline=now+k_ms_to_ticks_ceil32(1000);
+        return;
+    }
+    if ((int32_t)(now-adv22_retry.deadline)<0) return;
+    key=k_spin_lock(&r21_lock);
+    bool current=r21_window.generation==plan.generation;
+    if (current) r21_window.remaining=0;
+    k_spin_unlock(&r21_lock,key);
+    if (!current || !adv22_permitted()) return;
+    atomic_inc(&adv22_attempts);
+    int rc=0;
+    if (advertising_status==ZMK_ADV_CONN) {
+        if (atomic_get(&direct_now)) return;
+        rc=bt_le_adv_stop();
+        if (!rc) advertising_status=ZMK_ADV_NONE;
+    }
+    if (!rc) {
+        key=k_spin_lock(&r21_lock);
+        current=r21_window.generation==plan.generation;
+        k_spin_unlock(&r21_lock,key);
+        if (!current || advertising_status!=ZMK_ADV_NONE || !adv22_permitted()) return;
+        /* The ordinary fallback remains eligible but never grants a
+         * fresh high-rate retry budget when directed startup fails. */
+        atomic_set(&prefer_general,R21_NEXT_D);
+        rc=update_advertising();
+        atomic_clear(&prefer_general);
+        if (!rc && !atomic_get(&direct_now))
+            rc=atomic_get(&direct_err) ? atomic_get(&direct_err) : -EIO;
+    }
+    atomic_set(&adv22_err,rc);
+    atomic_set(&adv_err,rc);
+    adv22_retry.deadline=(uint32_t)k_uptime_ticks()+
+                         k_ms_to_ticks_ceil32(1000U<<adv22_retry.step);
+    if (adv22_retry.step<5) adv22_retry.step++;
+}
 '''
 
 
@@ -177,6 +294,15 @@ def ble(s):
     # timer if the user's mode change fails before stopping advertising.
     key = "    atomic_clear(&direct_now);\n    active_profile = index;"
     s = _one(s, key, "    r21_invalidate();\n" + key)
+    key = "    active_profile = index;\n    int rc = update_advertising();"
+    s = _one(s, key, key + """
+    if (rc && index==PILOT_SLOT && adv22_deferred_start(rc)) rc=0;""")
+    key = "static void update_advertising_callback(struct k_work *work) { update_advertising(); }"
+    s = _one(s, key, key.replace("update_advertising();", "adv22_async_update();"))
+    key = "        update_advertising();\n        return;\n    }\n\n    if (!ec34_local_link"
+    s = _one(s, key, key.replace("update_advertising();", "adv22_async_update();"))
+    key = "    update_advertising();\n\n    if (is_conn_active_profile(conn))"
+    s = _one(s, key, key.replace("update_advertising();", "adv22_async_update();"))
     key = "    advertising_status = ZMK_ADV_NONE;\n\n    if (err) {"
     return _one(s, key, "    r21_invalidate();\n" + key)
 
@@ -374,6 +500,116 @@ call("r21_alarm",0)
 assert not read("r21_pending")
 data["stop_error"]=0
 assert call("apply_ble",4)==0 and not read("direct_now")
+
+def adv22_poll(ticks=0):
+    data["ticks21"]=(data["ticks21"]+ticks)&0xffffffff
+    call("ec34_adv22_poll")
+
+# A USB-ready keyboard can cold-start into a known Bolt profile before
+# the controller frees a connection. Keep the intended route, even if
+# both initial attempts and the two half-second retries return ENOMEM.
+assert call("apply_ble",2)==0
+data.update(dir_error=-12,start_error=-12)
+assert call("apply_ble",4)==0 and read("current_mode")==4 and read("route")==2
+assert read("adv22_err")==0xfffffff4 and not read("pilot_limited")
+for _ in range(2):
+    data["start_error"]=-12
+    r21_tick(16384)
+assert not read("direct_now") and not read("r21_pending")
+a,b,d=r21_counts()
+base22=read("adv22_attempts")
+data.update(ticks21=0xffffc000)
+adv22_poll()
+# Retain a full grace period across wrap, then back off without any
+# redundant stops. Simulate a receiver coming online much later.
+for i,seconds in enumerate((1,2,4,8,16,32,32)):
+    adv22_poll(seconds*32768-1)
+    assert r21_counts()==(a,b+2*i,d+i)
+    data.update(dir_error=-12,start_error=-12)
+    adv22_poll(1)
+    assert r21_counts()==(a,b+2*i+2,d+i+1)
+    assert read("adv22_attempts")==base22+i+1 and read("adv22_err")==0xfffffff4
+adv22_poll(32*32768)
+assert r21_counts()==(a,b+15,d+8) and read("direct_now") and not read("adv22_err")
+before=r21_counts()
+for _ in range(6):adv22_poll(90*32768)
+assert before==r21_counts() and not read("pilot_limited")
+
+# Directed failures can leave a bound general advertiser. A failed stop
+# must not issue a new start. Leave an existing directed advertiser alone.
+r21_new()
+adv22_poll(5*32768)  # no timer callback: watchdog must catch up
+assert not read("direct_now")
+for n in (2*32768,16384,16384):
+    data.update(dir_error=-12)
+    r21_tick(n)
+assert not read("direct_now")
+a,b,d=r21_counts()
+adv22_poll()
+data["stop_error"]=-5
+adv22_poll(32768)
+assert r21_counts()==(a+1,b,d) and read("adv22_err")==0xfffffffb
+data.update(stop_error=0,dir_error=-12)
+adv22_poll(2*32768)
+assert r21_counts()==(a+2,b+2,d+1) and not read("direct_now")
+adv22_poll(4*32768)
+assert r21_counts()==(a+3,b+3,d+2) and read("direct_now") and not read("adv_err")
+
+# A real disconnect work item is asynchronous. Exercise its selector
+# handoff, coalescing and stale delivery with the actual linked functions.
+def adv22_disconnect():
+    data.update(connected=1,level=4)
+    call("connected",CONN,0)
+    data["connected"]=0
+    call("disconnected",CONN,8)
+    before=r21_counts()
+    call("update_advertising_callback",0)
+    call("update_advertising_callback",0)
+    assert read("adv22_event") and read("r21_pending") and r21_counts()==before
+    return before
+a,b,d=adv22_disconnect()
+r21_run()
+assert r21_counts()==(a,b+1,d+1) and read("direct_now") and not read("adv22_event")
+call("update_advertising_callback",0)
+assert not read("r21_pending") and r21_counts()==(a,b+1,d+1)
+adv22_disconnect()
+assert call("apply_ble",2)==0
+before=r21_counts()
+r21_run()
+adv22_poll(32*32768)
+assert r21_counts()==before and not read("adv22_event")
+
+# Even a lost work item must not require another physical Fn+2. No
+# recovery may run during authentication, on another route, or without
+# the selected identity's own bond. A live link cancels the pending retry.
+r21_new()
+data["connected"]=1
+call("connected",CONN,0)
+data["connected"]=0
+call("disconnected",CONN,8)
+before=r21_counts()
+adv22_poll()
+for guard in ("confirming","waiting","pilot_limited","switching","route","p18_ready","connected","unbound"):
+    if guard=="unbound":data.update(bond=None)
+    elif guard=="connected":data["connected"]=1
+    else:r21_set(guard,0 if guard=="p18_ready" else 1)
+    adv22_poll(2*32768)
+    assert r21_counts()==before,guard
+    if guard in ("confirming","waiting","pilot_limited","switching"):r21_set(guard,0)
+    r21_set("route",2)
+    ready18(1)
+    data.update(connected=0,bond=peer)
+adv22_poll()
+assert r21_counts()==(before[0],before[1]+1,before[2]+1) and read("direct_now")
+before=adv22_disconnect()
+data["connected"]=1
+call("connected",CONN,0)
+r21_run()
+adv22_poll(2*32768)
+assert r21_counts()==before and not read("adv22_event")
+data["connected"]=0
+assert not read("pilot_limited") and not read("adv22_err")
+print("PASS Bolt V22 ARM: deferred boot, 1-32 s capped retries, wrap, held direct, missed alarms, disconnect handoff, late link and slot guards")
 assert call("apply_ble",2)==0
 cpu.mem_write(symbols["profiles"]+66,oldtag+peer)
 r21_set("ready",0)

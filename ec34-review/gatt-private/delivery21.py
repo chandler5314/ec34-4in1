@@ -34,7 +34,7 @@ static void ec34_media_closed(struct bt_conn *conn,uint8_t reason) {
     a='struct k_work_q hog_work_q;'
     core=Path(__file__).with_name("tx21.inc").read_text("utf8")
     bridge=Path(__file__).with_name("tx21_bridge.inc").read_text("utf8")
-    s=once(s,a,core+"\n"+bridge+"\n"+a)
+    s=once(s,a,"extern uint32_t ec34_event22_tick(void);\n"+core+"\n"+bridge+"\n"+a)
     for kind,packer,idx,width in (("keyboard","ec34_keys4",0,7),("consumer","ec34_media4",1,4)):
         a=f'    struct ec34_{kind}_packet packet = {{ .body = *report, .slot = ep.ble.profile_index }};'
         s=once(s,a,f'''    if (ep.ble.profile_index == 3) {{

@@ -1,11 +1,11 @@
-"""Build the EC34 V21.2 image in a prepared Windows checkout."""
+"""Build the EC34 V22.1 image in a prepared Windows checkout."""
 from pathlib import Path
 import argparse,hashlib,json,os,subprocess,sys
 d=Path(__file__).resolve().parent
 root=d.parents[1]
 four=root/"receiver-dev/four"
 env=Path(os.environ.get("EC34_BUILD_ENV",root/"ec34-review/build-env")).resolve()
-reference="1254896027ab45e6fbe682e6399fccf09f78ba890dab68181de8db29f8835277"
+reference="b9b904c017f7b82731c0223bedb2bd33dc251457be2be715fe54816a035ebb5d"
 
 def run(script,*a):
     subprocess.run([sys.executable,"-B","-u",str(script),*map(str,a)],cwd=root,check=True)
@@ -39,6 +39,6 @@ def main():
         assert meta[k]['sha256']==hashlib.sha256((four/name/'build/zephyr/zmk.bin').read_bytes()).hexdigest()
     print("Combined UF2",out/"EC34-4in1.uf2",sha)
     if sha!=reference:
-        print("WARNING: image differs from the V21.2 release reference")
+        print("WARNING: image differs from the V22.1 reference")
         if a.require_match:raise SystemExit(1)
 if __name__=="__main__":main()

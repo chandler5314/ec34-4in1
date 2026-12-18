@@ -90,6 +90,8 @@ struct ec34_scan_clock {
     bool enabled;
     uint32_t period_ms;
     enum zmk_activity_state state;
+    bool scan22_valid, scan22_usb;
+    uint64_t scan22_last;
 };
 
 struct kscan_ec_data {
@@ -171,6 +173,8 @@ static int kscan_ec_configure(const struct device *dev,
 }
 
 #include "../../../../common/scan20.h"
+#include <zephyr/sys/atomic.h>
+#include "scan22.h"
 
 static int kscan_ec_enable(const struct device *dev) {
   LOG_DBG("KSCAN EC enable");
@@ -185,6 +189,7 @@ static int kscan_ec_disable(const struct device *dev) {
 
   struct kscan_ec_data *data = dev->data;
   ec34_scan_enable(data, false);
+  scan22_pause(data);
 
   return 0;
 }
@@ -205,6 +210,7 @@ static void kscan_ec_work_handler(struct k_work *work) {
   int16_t matrix_read[config->rows * config->cols];
 
   const int64_t started = k_uptime_ticks();
+  scan22_begin(data, started);
   /* Power on */
   gpio_pin_set_dt(&config->power.spec, 1);
 
@@ -405,6 +411,7 @@ static int kscan_ec_activity_event_handler(const struct device *dev,
     return -EINVAL;
   }
   ec34_scan_activity(data, ev->state);
+  if (ev->state == ZMK_ACTIVITY_SLEEP) scan22_pause(data);
   return 0;
 }
 

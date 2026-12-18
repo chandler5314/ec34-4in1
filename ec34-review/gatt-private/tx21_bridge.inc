@@ -38,11 +38,39 @@ static int tx21_send(unsigned kind, const uint8_t *body, uint32_t token) {
 }
 
 void ec34_leave_bolt(void) { tx21_reset(false); }
+/* An optional media failure cannot break a working keyboard connection. */
+bool ec34_tx22_failed(void) { return (tx22_fault() & 1U) != 0; }
+/* Give a recovered channel a fresh all-up before considering a reconnect.
+ * Do not accelerate media or restart the retry budget. */
+uint32_t ec34_tx22_probe(void) {
+    k_spinlock_key_t key = k_spin_lock(&tx21_lock);
+    struct tx21_lane *q = &tx21_lanes[0];
+    uint32_t stamp = q->last_error;
+    bool wake = q->force && !q->token && !q->paused && !q->retiring;
+    if (wake) q->delayed = false;
+    k_spin_unlock(&tx21_lock,key);
+    if (wake) tx21_wake();
+    return stamp;
+}
+bool ec34_tx22_probe_failed(uint32_t stamp) {
+    k_spinlock_key_t key = k_spin_lock(&tx21_lock);
+    const struct tx21_lane *q = &tx21_lanes[0];
+    bool failed = !q->paused && !q->retiring && q->force && !q->token &&
+                  q->strikes>=TX21_RETRIES && q->last_error!=stamp;
+    k_spin_unlock(&tx21_lock,key);
+    return failed;
+}
+void ec34_tx22_ready(void) { tx21_ready(); }
+bool ec34_tx22_routed(void) { return ec34_routed_to(3); }
+bool ec34_tx22_media(struct bt_conn *conn) {
+    return bt_gatt_is_subscribed(conn, &hog_svc.attrs[10], BT_GATT_CCC_NOTIFY);
+}
 static void tx21_connected(struct bt_conn *conn, uint8_t err) {
     if (!err && ec34_on4(conn) && ec34_local_link(conn,3)) tx21_reset(true);
 }
 static void tx21_security(struct bt_conn *conn, bt_security_t level, enum bt_security_err err) {
-    if (!err && level == BT_SECURITY_L4 && ec34_on4(conn) && ec34_local_link(conn,3))
+    if (!err && level == BT_SECURITY_L4 && ec34_on4(conn) && ec34_local_link(conn,3) &&
+        ec34_routed_to(3))
         tx21_ready();
 }
 BT_CONN_CB_DEFINE(ec34_tx21_cb) = {

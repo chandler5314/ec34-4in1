@@ -63,7 +63,27 @@ def mock(uc, addr, size, name):
     elif name == "z_impl_k_msgq_get":
         assert get("phase") == ONLINE
         session = get("uni_sessions")
-        if "media_inputs" in t:
+        if "media_recovery" in t:
+            if session == 1 and not t["polls"]:
+                t["polls"] += 1
+                put(t["media_ptr"],t["usage"])
+                cpu.mem_write(b,struct.pack("<HH3xBI",t["usage"],0,1,session))
+            elif session == 1 and t["media_recovery"] == "release":
+                assert t["polls"] == 1
+                t["polls"] += 1
+                put(t["media_ptr"],0)
+                cpu.mem_write(b,struct.pack("<HH3xBI",0,0,1,session))
+            elif session == 1:
+                # The key is still held when the keepalive fails.
+                t["ms"] += (c*1000 + 16384)//32768
+                rc = -1
+            else:
+                assert session == 2 and t["neutral_before_online"]
+                assert bool(get("wait_release")) == (t["media_recovery"] == "held")
+                put("park_requested",1)
+                put("command",3)
+                rc = -1
+        elif "media_inputs" in t:
             assert session == 1 and not get("wait_release")
             if t["media_inputs"]:
                 cpu.mem_write(b, t["media_inputs"].pop(0))
@@ -470,6 +490,10 @@ def memory_boundary(uc, addr, size, name):
         if get("phase")==PAIRING:
             t["step"]+=1
             if t["step"] == 1: t["token"]=message[0]
+            if t["step"] == 3:
+                # Pin the existing keyboard capability bytes as transmitted.
+                # Only a real receiver can confirm its stored report bitmap.
+                assert b==22 and message[11:13]==bytes([0x1e,0x40])
             if t["step"] in (2,4,6):
                 assert b==5
                 i=t["step"]//2-1
@@ -485,6 +509,22 @@ def memory_boundary(uc, addr, size, name):
                 response[2]=[1,2,6][i]
                 response[-1]=(-sum(response))&255
                 t["reply"]=bytes(response)
+        elif "media_recovery" in t and get("phase")==SEARCHING and b==10 and message[1]==0x50:
+            t["wake"]+=1
+        elif "media_recovery" in t and b == 10:
+            assert message[1] == 0xc3 and message[6:9] == bytes(3)
+            keys = struct.unpack_from("<HH",message,2)
+            phase = get("phase")
+            if phase == ONLINE and not t["media_seen"]:
+                assert keys == (t["usage"],0)
+            elif phase == ONLINE:
+                assert t["media_recovery"] == "release" and keys == (0,0)
+                rc = 1  # exhaust all immediate release retries
+            else:
+                assert phase == SEARCHING and get("uni_sessions") == 1
+                assert keys == (0,0) and not t["neutral_before_online"]
+                t["neutral_before_online"] = True
+            t["media_seen"].append((phase, keys))
         elif get("phase") == ONLINE and b == 10 and "media_inputs" in t:
             # Inspect only the synthetic Consumer Control payload at the fake
             # transport boundary. The common checksum assertion above applies.
@@ -497,6 +537,8 @@ def memory_boundary(uc, addr, size, name):
                 t["media_expected"].pop(0)
         elif get("phase") == ONLINE and b == 5:
             t["idle_ticks"].append(t["ms"])
+            if t.get("media_recovery") == "held":
+                rc = 1
             if t.get("jitter") and len(t["idle_ticks"]) == 2:
                 t["await_retry"] = True
                 rc = 1
@@ -609,6 +651,31 @@ assert not t["usb_calls"] and not t["allocated"] and not get("attempts")
 assert (t["wake"], t["key_up"]) == (1, 2)  # only connect and park use keyboard releases
 assert get("counter") == t["reserves"][0] + 2
 print("PASS Unifying linked Fn mute, volume down and volume up (Up/Right), releases, compact chord, lost release ACK and USB isolation")
+
+# Exercise the worker and the linked library through a full loss/reconnect.
+# The reconnect must clear a possible held media key before accepting input.
+for usage in (0xe2,0xe9,0xea):
+    for fault in ("release","held"):
+        for wired in (False,True):
+            setup(integrated=True,bound=True,usb=wired,heap=0x20020000,allocated=set(),
+                  reply=b"",step=0,key_up=0,wake=0,idle_ticks=[],media_recovery=fault,
+                  usage=usage,media_seen=[],neutral_before_online=False)
+            t["media_ptr"]=run("zmk_hid_get_consumer_report")+1
+            for i,name in enumerate(("send","read","available","size","address","channel","ms")):
+                addr=STUB+0x100+i*4
+                cpu.hook_add(UC_HOOK_CODE,memory_boundary,name,addr,addr)
+            for name in ("malloc","free","ec34_radio_init"):
+                addr=sym[name]&~1
+                cpu.hook_add(UC_HOOK_CODE,memory_boundary,name,addr,addr)
+            run("worker",0,0,0)
+            expected=[(ONLINE,(usage,0))]
+            if fault=="release": expected += [(ONLINE,(0,0))]*5
+            expected.append((SEARCHING,(0,0)))
+            assert t["media_seen"]==expected and get("parked") and t["wake"]==2
+            assert get("uni_sessions")==2 and get("uni_losses")==get("uni_recoveries")==1
+            assert get("uni_loss_cause")== (1 if fault=="release" else 2)
+            assert not get("attempts") and not t["usb_calls"] and not t["allocated"]
+print("PASS Unifying 12 media recoveries: held through link loss or five missing release ACKs, neutral before online, USB on/off, no replay")
 
 # Inert ACK model only. Run the actual worker, client library and channel
 # callback. No real hardware, saved peer or scan is involved.

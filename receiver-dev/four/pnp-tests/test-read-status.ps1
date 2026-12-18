@@ -5,7 +5,8 @@ function Get-PnpDevice {
     [CmdletBinding()] param([switch]$PresentOnly, [string]$Class)
     if (!$PresentOnly -or $Class -ne 'Ports') { throw 'Unexpected query' }
 }
-$statusScript = Join-Path (Split-Path -Parent $PSScriptRoot) 'read-status.ps1'
+$root = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
+$statusScript = Join-Path $root 'firmware/read-status.ps1'
 . $statusScript -List | Out-Null
 function Test-Ec34Frame {
     param([string]$Kind, [string]$SerialText, [string[]]$Expected)
@@ -60,4 +61,50 @@ Test-Ec34Frame Diagnostics ($diagFrame.Replace('losses=2','losses=-2')) @()
 Test-Ec34Frame Diagnostics ($diagFrame.Replace('offline=0','offline=0 bad')) @()
 Test-Ec34Frame Diagnostics (($uni -join $eol) + $eol) @()
 Test-Ec34Frame Four ($general + $eol) @($general)
+$health=@(
+    'EC34H/1 rev=220 ms=4294967295 stage=5 age=3500 level=4 sub=3 sessions=4 drops=3 reason=8'
+    'EC34H/1 interval=8 latency=0 sup=400 changes=2 kept=3 auth=2 edges=1 route=0'
+    'EC34H/1 done=750 peak=2010 late=2 slow=12 err=-12 usb=25 scan=153 gaps=1'
+    'EC34H/1 adv=11 arc=-12 relink=3 cause=6 rc=0 event=104 full=0'
+)
+$hf=($health -join $eol)+$eol
+Test-Ec34Frame Health ('ec34health'+$eol+$hf) $health
+Test-Ec34Frame Health $hf.TrimEnd() @()
+foreach ($old in 'rev=220','stage=5','level=4','sub=3','cause=6','arc=-12','scan=153') {
+    Test-Ec34Frame Health ($hf.Replace($old,'unknown=0')) @()
+}
+Test-Ec34Frame Health ($hf.Replace('cause=6','cause=5')) @()
+Test-Ec34Frame Health ($hf.Replace('sub=3','sub=4')) @()
+Test-Ec34Frame Health ($hf.Replace('stage=5','stage=7')) @()
+$health221 = @(
+    $health[0].Replace('rev=220','rev=221')
+    'EC34H/1 interval=6 latency=60 sup=400 changes=0 kept=1 auth=0 edges=1 route=0 auto=0 rc_auto=0'
+    $health[2]
+    $health[3]
+)
+$hf221 = ($health221 -join $eol) + $eol
+Test-Ec34Frame Health $hf221 $health221
+Test-Ec34Frame Health ($health[0] + $eol + $hf221) $health221
+Test-Ec34Frame Health ($health221[0] + $eol + $hf) $health
+$failed = $hf221.Replace('auto=0 rc_auto=0','auto=4294967295 rc_auto=-12')
+Test-Ec34Frame Health $failed ($failed.TrimEnd() -split $eol)
+Test-Ec34Frame Health $hf221.TrimEnd() @()
+Test-Ec34Frame Health ($hf.Replace('rev=220','rev=221')) @()
+Test-Ec34Frame Health ($hf221.Replace('rev=221','rev=220')) @()
+Test-Ec34Frame Health ($hf221.Replace('rev=221','rev=222')) @()
+foreach ($bad in 'auto=0','rc_auto=0','auto=-1 rc_auto=0','auto=1 rc_auto=x','rc_auto=0 auto=1',
+                  'auto=0 rc_auto=0 extra','auto=12345678901 rc_auto=0','auto=1 rc_auto=-12345678901') {
+    Test-Ec34Frame Health ($hf221.Replace('auto=0 rc_auto=0',$bad)) @()
+}
+foreach ($rev in 211,212,220,221) {
+    $post=@(
+        "EC34T/1 stale=0 overflow=0 timeout=0 errors=0 zeros=0 exhausted=0 rev=$rev"
+        'EC34M/1 sent=1 errors=0 no_ccc=0 legacy=0 closes=0 reason=0'
+        'EC34P/1 n=0 r=0 w=0 op=0 h=0 errors=0 end=0 err=0 eop=0 eh=0'
+        'EC34P/1 gatt=0 gap=0 bas=0 dis=0 hid=0 fd72=0 dir=0 tries=0 drc=-12'
+        'EC34P/1 info=0 map=0 ref=0 input=0 ccc=0 dr=0 fr=0 fw=0 rx6=0 len6=0'
+    )
+    Test-Ec34Frame Post (($post -join $eol)+$eol) $post
+}
+'PASS: V22 and V22.1 link counters, strict revision checks, truncated input and V21.1/V21.2 compatibility'
 'PASS: Bolt v1/v2, incomplete frames, strict filtering, Unifying, diagnostics and four-mode status'

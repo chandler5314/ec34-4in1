@@ -29,7 +29,7 @@ class Switch(Journal):
         mocks = ["ec34_show_mode", "z_impl_k_sleep", "z_impl_k_msgq_put", "z_impl_k_msgq_get",
                  "sys_reboot", "zmk_usb_is_hid_ready", "shell_fprintf_normal"]
         if self.ble:
-            mocks += ["sys_clock_tick_get", "bt_le_adv_start", "bt_le_adv_stop",
+            mocks += ["sys_clock_tick_get", "bt_le_adv_start", "bt_le_adv_stop", "ec34_health22_poll",
                       "zmk_hid_get_keyboard_report", "zmk_hid_get_consumer_report",
                       "zmk_ble_prof_select", "zmk_ble_active_profile_index",
                       "ec34_refresh_endpoint", "ec34_pairing_busy", "zmk_endpoint_get_selected"]
@@ -92,6 +92,7 @@ class Switch(Journal):
         self.usb = self.held = self.parked = self.reset = False
         self.select_error = self.park_error = 0
         self.shown = []
+        self.health_checks = 0
         self.status_count = 0
         self.events = []
         self.delayed = delayed
@@ -182,6 +183,10 @@ class Switch(Journal):
         result = 0
         if name == "ec34_show_mode":
             self.shown.append(self.read("current_mode"))
+        elif name == "ec34_health22_poll":
+            assert self.read("current_mode")==BOLT and self.read("route")==2 and self.slot==3
+            assert not self.read("switching") and not self.read("pilot_limited")
+            self.health_checks += 1
         elif name == "sys_clock_tick_get":
             result = self.now
             cpu.reg_write(REGS[1], self.now >> 32)
@@ -447,15 +452,29 @@ def test_limited_window(ble):
     ble.cpu.mem_write(ble.sym["profiles"] + 3 * 22, b"EC34 FD72".ljust(15, b"\0")
                       + bytes([1, 1, 2, 3, 4, 5, 0xc4]))
     ble.select(BOLT)
-    assert ble.wake_at is None and not ble.read("pilot_limited")
+    assert ble.wake_at == ble.now + TICKS and not ble.read("pilot_limited")
     assert ble.client("ec34_local_id", 3) == 0  # Legacy bond still uses ID 0.
+    ble.advance(TICKS-1)
+    assert not ble.health_checks
+    ble.advance(1)
+    assert ble.health_checks==1
     ble.advance(window)
-    assert not ble.radio
+    assert not ble.radio and ble.health_checks==2
     ble.select(USB)
+    assert ble.wake_at is None
+    ble.advance(3*TICKS)
+    assert ble.health_checks==2
     ble.cpu.mem_write(ble.sym["profiles"] + 3 * 22, b"EC34 PRV1".ljust(15, b"\0"))
     ble.select(BOLT)
     assert ble.client("ec34_local_id", 3) == 1 and ble.read("p18_ready") == 1
-    assert ble.wake_at is None and not ble.read("pilot_limited") and not ble.radio
+    # Same saved address, now on the private identity. Observe only this mode.
+    assert ble.wake_at == ble.now + TICKS and not ble.read("pilot_limited") and not ble.radio
+    ble.advance(TICKS)
+    assert ble.health_checks==3 and not ble.radio
+    ble.select(USB)
+    assert ble.wake_at is None
+    ble.advance(5*TICKS)
+    assert ble.health_checks==3 and not ble.radio
 
     ble.start()
     ble.select(BOLT)

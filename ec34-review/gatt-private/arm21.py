@@ -129,6 +129,67 @@ for payload,wire in ((bytes([2,0,4])+bytes(5),bytes([2,4])+bytes(5)),
     call("ec34_leave_bolt")
     drain21()
     assert data["notify"]==[wire,zero,wire,zero,wire,zero]
+    # V22: measure a late completion even when the callback beats the timer.
+    data.update(ticks21=0xffffff00,notify=[])
+    late,done=read("tx22_late"),read("tx22_done_count")
+    queue21(payload)
+    drain21(False)
+    advance21(2000)
+    queue21(payload)
+    queue21(release)
+    call("tx21_done",CONN,data["callbacks21"].pop(0))
+    drain21()
+    assert data["notify"]==[wire,zero] and not call("ec34_tx22_failed")
+    assert read("tx22_late")==late+1 and read("tx22_done_count")==done+2
+    assert read("tx22_peak_ms")>=2000
+    # Timing is in actual ARM ticks. Slow probes must not replay new input,
+    # consume another slot's report, or request a disconnect after a short stall.
+    data.update(ticks21=0xffffff00,notify=[])
+    probes=read("tx22_slow")
+    queue21(payload)
+    drain21()
+    queue21(release)
+    for wait in (0,10,20,40,80,300,600,1200):
+        advance21(wait)
+        data["tx_fault"]=-12
+        drain21()
+        assert "tx_fault" not in data and read("tx22_errno")==0xfffffff4
+        assert call("ec34_tx22_failed")==int(wait==1200 and len(wire)==7)
+        assert data["notify"]==[wire]
+        if wait>=80:
+            queue21(payload)
+            queue21(release)
+            drain21()
+            assert data["notify"]==[wire]
+    assert read("tx22_slow")==probes+3
+    call("ec34_media_closed",CONN,8)
+    advance21(3000)
+    drain21()
+    assert not call("ec34_tx22_failed") and data["notify"]==[wire]
+    call("tx21_connected",CONN,0)
+    ccc="keyboard_sub" if len(wire)==7 else "media_sub"
+    data[ccc]=False
+    call("tx21_security",CONN,4,0)
+    drain21()
+    assert data["notify"]==[wire] and not call("ec34_tx22_failed")
+    data[ccc]=True
+    call("ec34_tx22_ready")
+    drain21()
+    assert data["notify"]==[wire,zero] and not call("ec34_tx22_failed")
+    # A recovered link needs no additional edge or input after 5 failures.
+    data["notify"]=[]
+    queue21(payload)
+    drain21()
+    queue21(release)
+    for wait in (0,10,20,40,80):
+        advance21(wait)
+        data["tx_fault"]=-12
+        drain21()
+    assert data["notify"]==[wire]
+    advance21(300)
+    drain21()
+    assert data["notify"]==[wire,zero] and not call("ec34_tx22_failed")
+print("PASS V22 ARM keyboard/media: callback timing, automatic slow release, sustained faults, disconnected silence, CCC recovery")
 assert read("tx21_overflow")>=2 and read("tx21_stale")>=2 and read("tx21_timeout")>=2
 assert read("tx21_errors")>=2 and read("tx21_resets")>=6
 data.update(keyboard_sub=False,notify=[])

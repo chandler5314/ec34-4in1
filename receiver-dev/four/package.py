@@ -61,12 +61,26 @@ def examine(kind):
         assert actual==want,(kind,index,actual,want)
     original=ROOT.parents[1]/"ec34-review/v2-source/config"
     scanner="tako_drivers/kscan/kscan_gpio_ec.c"
-    # V20 only changes the scan scheduler. Lock both applications to the
-    # same driver, physical matrix, ADC readout and exact V19 decision code.
+    # The BLE driver differs only by passive V22 diagnostics. Require identical
+    # physical matrix, ADC readout, timing code and exact V19 decisions.
     matrix="boards/shields/tako/tako.dtsi"
     assert (home/"config"/matrix).read_bytes()==(original/matrix).read_bytes()
     driver=(home/"config"/scanner).read_bytes()
-    assert driver==(ROOT/("uni" if ble else "ble")/"config"/scanner).read_bytes()
+    other=(ROOT/("uni" if ble else "ble")/"config"/scanner).read_bytes()
+    measured,plain=(driver,other) if ble else (other,driver)
+    for anchor,hook in (
+        (b"    enum zmk_activity_state state;\n",
+         b"    bool scan22_valid, scan22_usb;\n    uint64_t scan22_last;\n"),
+        (b'#include "../../../../common/scan20.h"\n',
+         b'#include <zephyr/sys/atomic.h>\n#include "scan22.h"\n'),
+        (b"  ec34_scan_enable(data, false);\n", b"  scan22_pause(data);\n"),
+        (b"  const int64_t started = k_uptime_ticks();\n", b"  scan22_begin(data, started);\n"),
+        (b"  ec34_scan_activity(data, ev->state);\n",
+         b"  if (ev->state == ZMK_ACTIVITY_SLEEP) scan22_pause(data);\n"),
+    ):
+        assert plain.count(anchor)==1
+        plain=plain.replace(anchor,anchor+hook)
+    assert measured==plain
     stock=(original/scanner).read_text("utf8")
     current=driver.decode("utf8")
     for first,last in (("#define WAIT_DISCHARGE", "// clang-format on"),
