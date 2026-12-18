@@ -186,12 +186,12 @@ def release():
         (OUT/f).write_bytes((ROOT/f).read_bytes())
     assert parse((OUT/report["file"]).read_bytes())==app
     print("PASS",OUT/report["file"],report["sha256"],flush=True)
-    for name in ("README.md","EC34.html"):
+    for name in ("README.md","EC34.html","EC34-Fn-V21.2-A4.pdf"):
         (OUT/name).write_bytes((ROOT.parents[1]/"firmware"/name).read_bytes())
     package_zip()
 
 def package_zip():
-    paths=[OUT/f for f in ("EC34-4in1.uf2","read-status.ps1","check-dongles.ps1","checks.json","README.md","EC34.html")]
+    paths=[OUT/f for f in ("EC34-4in1.uf2","read-status.ps1","check-dongles.ps1","checks.json","README.md","EC34.html","EC34-Fn-V21.2-A4.pdf")]
     assert SHA((OUT/"EC34-4in1.uf2").read_bytes()) == json.loads((OUT/"checks.json").read_text("utf8"))["sha256"]
     for file,name in ((ROOT.parent/"nordic-esb/LICENSE","Nordic.txt"),
                       (ROOT.parent/"unifying/deps/unifying/LICENSE","Unifying-GPLv3.txt")):

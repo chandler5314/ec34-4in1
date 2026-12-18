@@ -4,7 +4,7 @@
 
 | 组件 | 来源及改动 |
 | --- | --- |
-| EC34 配置 | [tako34-config v2](https://github.com/chandler5314/tako34-config/tree/69303e8a17425d20771c2a4314725a12b778e9dd)。基线文件仅用于比对。保留原始扫描，修改 Fn 层并增加两种接收器模式。 |
+| EC34 配置 | [tako34-config v2](https://github.com/chandler5314/tako34-config/tree/69303e8a17425d20771c2a4314725a12b778e9dd)。基线文件仅用于比对。保留原有电容采样和触发判定，调整扫描间隔与 Fn 层并增加两种接收器模式。 |
 | ZMK | [固定版本](https://github.com/zmkfirmware/zmk/tree/ed56d81db79cf3a6e5dc02697277c0fad880ad34)，[MIT](https://github.com/zmkfirmware/zmk/blob/ed56d81db79cf3a6e5dc02697277c0fad880ad34/LICENSE)。构建时在临时副本中应用 BLE、HID 及输出补丁。 |
 | Zephyr | [ZMK 使用的 Zephyr 版本](https://github.com/zmkfirmware/zephyr/tree/10ba6d0cb38bc3d258775d27982f707599320085)。Zephyr 主体采用 Apache-2.0，独立模块保留各自声明。 |
 | Unifying 库 | [decrazyo/unifying](https://github.com/decrazyo/unifying/tree/ca311537f115972cfb249c738f208d74ac4370d6)，[GPLv3 原文](receiver-dev/unifying/deps/unifying/LICENSE)。EC34 移植于 2026-12-17 修改了等待上限、计时回绕、结构字段下标、回复长度及校验、错误处理和状态记录。保留[上游文件标识](receiver-dev/unifying/deps/upstream.json)。 |

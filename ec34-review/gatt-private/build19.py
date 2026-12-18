@@ -1,4 +1,4 @@
-"""Build the EC34 v21.2 candidate image in a prepared Windows checkout."""
+"""Build the EC34 V21.2 image in a prepared Windows checkout."""
 from pathlib import Path
 import argparse,hashlib,json,os,subprocess,sys
 d=Path(__file__).resolve().parent
@@ -39,6 +39,6 @@ def main():
         assert meta[k]['sha256']==hashlib.sha256((four/name/'build/zephyr/zmk.bin').read_bytes()).hexdigest()
     print("Combined UF2",out/"EC34-4in1.uf2",sha)
     if sha!=reference:
-        print("WARNING: image differs from the V21.2 candidate reference")
+        print("WARNING: image differs from the V21.2 release reference")
         if a.require_match:raise SystemExit(1)
 if __name__=="__main__":main()
